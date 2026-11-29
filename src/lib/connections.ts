@@ -25,6 +25,14 @@ export function googleOAuthConfig(env: Record<string, string | undefined> = proc
   return { clientId, clientSecret, key, origin, redirectUri: origin + "/api/connections/google/callback" };
 }
 
+/** The credential sealing key (VISTA_TOKEN_ENCRYPTION_KEY), for providers without an OAuth client of their own. */
+export function sealingKey(env: Record<string, string | undefined> = process.env): Buffer | null {
+  if (!env.VISTA_TOKEN_ENCRYPTION_KEY) return null;
+  const key = Buffer.from(env.VISTA_TOKEN_ENCRYPTION_KEY, "base64");
+  if (key.length !== 32) throw new CloudError("VISTA_TOKEN_ENCRYPTION_KEY must be 32 bytes, base64-encoded.", 503);
+  return key;
+}
+
 /** AES-256-GCM with associated data; output "v1.<iv>.<ciphertext>.<tag>" (base64url). */
 export function seal(plain: string, key: Buffer, aad: string): string {
   const iv = randomBytes(12);
