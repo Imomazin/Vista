@@ -24,5 +24,5 @@ export async function accessToken(cfg: OAuthConfig, organisationId: string, prov
   if (!row) throw new CloudError("This organisation has not connected Google yet.", 404);
   const refresh = unseal(row.secret, cfg.key, credentialAad(organisationId, prov));
   const token = await refreshAccess(cfg, refresh, fetcher);
-  return { token: token.accessToken, property: row.property, account: row.account, refresh };
+  return { token: token.accessToken, property: row.property, account: row.account, scopes: row.scopes || [], refresh };
 }

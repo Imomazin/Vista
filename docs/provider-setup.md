@@ -3,7 +3,7 @@
 This is the setup VisTa needs from the owner for each activation provider, delivered before any credentials are requested (Issue #35). **Redirect URIs are listed only for flows VisTa has implemented.** A provider whose callback is not yet built says so; no callback path is guessed. All providers below have free developer access. Advertising spend, paid plans and publication always require the owner's explicit approval. Confirm names and steps on each official page, because consoles change.
 
 Common prerequisites for every OAuth provider:
-1. Apply `database/foundation.sql` (already in use) and `database/connections.sql` in Supabase, preview first.
+1. Apply `database/foundation.sql` (already in use), `database/connections.sql` and `database/receipts.sql` in Supabase, preview first.
 2. In Vercel, set `VISTA_SUPABASE_SERVICE_ROLE_KEY`.
 3. In Vercel, set `VISTA_TOKEN_ENCRYPTION_KEY`, a 32-byte key generated with `openssl rand -base64 32` and stored only in Vercel.
 4. Set `VISTA_PUBLIC_ORIGIN` only for a non-production origin; the default is `https://vista.ambidexters.com`.
@@ -18,14 +18,15 @@ Refresh tokens are sealed with AES-256-GCM, bound to the organisation and provid
 | App type | OAuth 2.0 Client ID, **Web application** |
 | Authorised redirect URI (implemented, exact) | `https://vista.ambidexters.com/api/connections/google/callback` (for another origin: `<VISTA_PUBLIC_ORIGIN>/api/connections/google/callback`) |
 | Authorised JavaScript origin | `https://vista.ambidexters.com` |
-| Scopes | `openid`, `email`, `https://www.googleapis.com/auth/webmasters.readonly`, `https://www.googleapis.com/auth/analytics.readonly` (read-only) |
+| Scopes | `openid`, `email`, `https://www.googleapis.com/auth/webmasters.readonly`, `https://www.googleapis.com/auth/analytics.readonly` (read-only). Optional, only when the owner ticks *Also allow sitemap submission*: `https://www.googleapis.com/auth/webmasters` |
 | Flow | Authorization code with PKCE (S256), random state in a sealed 10-minute HttpOnly cookie, `access_type=offline`, `prompt=consent`. Disconnect revokes the grant at `oauth2.googleapis.com/revoke` |
 | Environment variables | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `VISTA_TOKEN_ENCRYPTION_KEY`, `VISTA_SUPABASE_SERVICE_ROLE_KEY` (optional: `VISTA_PUBLIC_ORIGIN`) |
 | Eligibility | A Google account with access to at least one Search Console property (and a GA4 property for analytics) |
 | Test accounts | While the consent screen is in **Testing**, add each Google account as a test user. Google expires refresh tokens issued in Testing after 7 days, so publish (and complete verification for the sensitive scopes) before relying on long-lived connections |
 | Expected cost | None. The APIs are free within Google's quotas |
 | Smoke test | 1. Sign in to VisTa as an organisation owner. 2. Studio → *Search & analytics* → **Connect Google**. 3. Approve. VisTa returns with `connection=connected`. 4. Choose a property; VisTa lists the last 28 days of queries and pages labelled *Measured* (source: Google Search Console API). 5. **Disconnect**: the response reports `revokedAtGoogle: true` |
-| Not yet built | URL Inspection, sitemap submission (with explicit approval), GA4 tenant reports, and rank tracking from stored Search Console history (R1 continues) |
+| Also built | URL Inspection (read-only, at most 200 a day per organisation); daily average-position trends for chosen queries with VisTa Pulse anomalies; sitemap listing; sitemap submission with the optional write scope, an explicit approval for each submission and an action receipt (`database/receipts.sql`) |
+| Not yet built | GA4 tenant reports and stored Search Console history beyond Google's own retention (R1 continues) |
 
 ## Planned providers (callbacks not yet implemented)
 

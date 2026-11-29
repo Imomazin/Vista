@@ -46,11 +46,12 @@ export function unseal(sealed: string, key: Buffer, aad: string): string {
 
 export type PendingAuth = { state: string; verifier: string; organisationId: string; userId: string; expires: number };
 /** Start: PKCE verifier and challenge, state, the exact authorisation URL and the sealed cookie value. */
-export function beginGoogleAuth(cfg: OAuthConfig, organisationId: string, userId: string, now = Date.now()) {
+/** `write`: also request the Search Console write scope (sitemap submission), only when the owner opts in. */
+export function beginGoogleAuth(cfg: OAuthConfig, organisationId: string, userId: string, now = Date.now(), opts: { write?: boolean } = {}) {
   const verifier = b64url(randomBytes(32)), state = b64url(randomBytes(24));
   const challenge = b64url(createHash("sha256").update(verifier).digest());
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  url.search = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: cfg.redirectUri, response_type: "code", scope: googleScopes.join(" "), access_type: "offline", prompt: "consent", include_granted_scopes: "false", state, code_challenge: challenge, code_challenge_method: "S256" }).toString();
+  url.search = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: cfg.redirectUri, response_type: "code", scope: [...googleScopes, ...(opts.write ? ["https://www.googleapis.com/auth/webmasters"] : [])].join(" "), access_type: "offline", prompt: "consent", include_granted_scopes: "false", state, code_challenge: challenge, code_challenge_method: "S256" }).toString();
   const pending: PendingAuth = { state, verifier, organisationId, userId, expires: now + 10 * 60_000 };
   return { url: url.href, cookie: seal(JSON.stringify(pending), cfg.key, "oauth-pending"), pending };
 }
