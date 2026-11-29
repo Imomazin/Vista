@@ -12,7 +12,7 @@ This page lists every owner dependency for capabilities VisTa has **implemented*
 
 A configured credential is not proof of provider access: only a passing smoke test is.
 
-**Baseline (29 Nov 2026):** `main` at `127758379cc38dcb6264398ec3e80bf9fe393486` (#50). Production reports its deployed commit at `https://vista.ambidexters.com/api/version`. Migrations 1–9 are applied, and `verify-new-migrations.sql` returned 12/12 when those were the only checks. Applying `search-history.sql`, `advisories.sql` and `attempts.sql` brings the total to 15.
+**Baseline (29 Nov 2026):** `main` at `127758379cc38dcb6264398ec3e80bf9fe393486` (#50). Production reports its deployed commit at `https://vista.ambidexters.com/api/version`. Migrations 1–9 are applied, and `verify-new-migrations.sql` returned 12/12 when those were the only checks. Applying `search-history.sql`, `advisories.sql`, `attempts.sql` and `interventions.sql` brings the total to 16.
 
 ## Platform
 
@@ -22,6 +22,7 @@ A configured credential is not proof of provider access: only a passing smoke te
 | Migration 10: `database/search-history.sql` | **blocked** (not applied) | Supabase SQL editor | — | Apply once; it was validated on PostgreSQL 16 in both privilege modes | `verify-new-migrations.sql`: the search-history row is `true` |
 | Migration 11: `database/advisories.sql` | **blocked** (not applied) | Supabase SQL editor | — | Apply once, after migration 10. See [security-advisories.md](security-advisories.md) | `verify-new-migrations.sql`: 14/14 `true`. The Supabase advisor no longer lists the host-table or property-selection findings |
 | Migration 12: `database/attempts.sql` | **blocked** (not applied) | Supabase SQL editor | — | Apply once, after migration 11. Sitemap submission and WordPress changes need it | `verify-new-migrations.sql`: 15/15 `true` |
+| Migration 13: `database/interventions.sql` | **blocked** (not applied) | Supabase SQL editor | — | Apply once, after migration 12. The Activation Studio needs it | `verify-new-migrations.sql`: 16/16 `true`. Studio → *Activation Studio* lists the register |
 | Cron secret | deployed | Vercel | `CRON_SECRET` (set) | — | `GET /api/spider/worker` without a bearer token, with a switch on, returns 401 |
 | Credential encryption key | deployed | Vercel | `VISTA_TOKEN_ENCRYPTION_KEY` (set) | — | Covered by the connection smoke tests |
 | Deployed commit | implemented | — | `VERCEL_GIT_COMMIT_SHA` (provided by Vercel) | — | `GET /api/version` returns the merged SHA |
