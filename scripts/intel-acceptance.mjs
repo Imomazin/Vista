@@ -79,7 +79,7 @@ if (!["complete", "partial"].includes(job.status)) report.problems.push({ step: 
 await page.locator(".ipulse").screenshot({ path: join(out, "04-pulse-complete.png") });
 await shot("05-cockpit");
 
-const tabs = ["Technical SEO", "Content", "Authority & trust", "Competitors", "GEO & AI search", "Search & analytics", "Findings", "Monitoring", "Decision Room", "Campaign Studio", "Executive Studio", "Portfolio"];
+const tabs = ["Technical SEO", "Content", "Authority & trust", "Competitors", "GEO & AI search", "Search & analytics", "Findings", "Monitoring", "Decision Room", "Campaign Studio", "Social Studio", "Executive Studio", "Portfolio"];
 for (const [i, tab] of tabs.entries()) {
   await page.getByRole("navigation", { name: "Studio sections" }).getByRole("button", { name: tab, exact: true }).click();
   await page.waitForTimeout(1500);
@@ -157,6 +157,21 @@ else {
 }
 if (!(await page.getByText("every serving entity PAUSED").count())) report.problems.push({ campaign: "request preview is not paused-only" });
 await shot("24b-campaign-studio");
+
+// Social Studio: draft a LinkedIn post from a page, approve it as a named person, then check an edit withdraws the approval.
+await page.getByRole("navigation", { name: "Studio sections" }).getByRole("button", { name: "Social Studio", exact: true }).click();
+await page.getByRole("button", { name: "Draft posts" }).click();
+await page.getByLabel("Approving as").fill("Head of Digital");
+await page.locator(".social-card").first().getByRole("button", { name: "Approve" }).click();
+await page.waitForTimeout(900);
+if (!(await page.locator(".social-card.approved").count())) report.problems.push({ social: "approval not recorded", issues: await page.locator(".social-card .campaign-checks").allTextContents() });
+await page.locator(".social-card").first().getByLabel("Post text").fill("Edited after approval.");
+await page.waitForTimeout(900);
+if (!(await page.getByText("Changed after approval").count())) report.problems.push({ social: "an edit did not withdraw the approval" });
+const [plan] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Plan (CSV)" }).click()]);
+await plan.saveAs(join(out, plan.suggestedFilename())); report.downloads.push(plan.suggestedFilename());
+await shot("24c-social-studio");
+log("Social post drafted, approved, edit withdrew approval, plan exported", plan.suggestedFilename());
 
 // Executive Studio exports (board presentation).
 await page.getByRole("navigation", { name: "Studio sections" }).getByRole("button", { name: "Executive Studio", exact: true }).click();

@@ -456,3 +456,13 @@ a.rec-value{text-decoration:none}a.rec-value:hover{text-decoration:underline}
 .ad-preview .ad-card{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;padding:10px 12px;border-top:1px solid var(--iv-line)}
 .ad-preview .ad-card small{grid-column:1/-1;color:var(--iv-sub)}.ad-preview .ad-card span{padding:5px 10px;border:1px solid var(--iv-line);border-radius:8px}
 .campaign-request pre{max-height:280px;overflow:auto;font-size:calc(10px + 2pt);padding:10px;border:1px solid var(--iv-line);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+/* Social Studio (mandate §7) */
+.social-new select{flex:1 1 260px;min-width:0}.social-channels{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.social-approver{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 10px;color:var(--iv-sub)}.social-approver input{flex:0 1 280px}
+.social-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.social-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--iv-line);border-radius:14px;background:rgba(127,127,127,.03);min-width:0}
+.social-card.approved{border-color:color-mix(in srgb,var(--iv-emerald) 45%,transparent)}
+.social-card header{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.social-card header small{color:var(--iv-sub);text-align:right}
+.social-card img{width:100%;max-height:160px;object-fit:cover;border-radius:10px;border:1px solid var(--iv-line)}
+.social-card textarea{width:100%;font:inherit;resize:vertical}.social-card small.over{color:var(--iv-warn);font-weight:600}
+.social-card footer{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.social-when{display:flex;gap:8px;align-items:center;color:var(--iv-sub)}
