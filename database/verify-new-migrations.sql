@@ -1,6 +1,6 @@
 -- Read-only check after applying index.sql, spider.sql, connections.sql, receipts.sql (Issue #46) and
--- connections-analytics.sql, and search-history.sql. 13 checks: the last is false (not an error) until
--- search-history.sql is applied.
+-- connections-analytics.sql, search-history.sql and advisories.sql. 14 checks: the search-history and
+-- advisories rows read false (not an error) until those migrations are applied.
 -- Run it in the Supabase SQL editor: every row must show ok = true. It reads only the catalogue and
 -- changes nothing. The same script runs in src/lib/database.test.ts against both validation databases.
 with checks(check_name, ok) as (values
@@ -50,6 +50,12 @@ with checks(check_name, ok) as (values
     and not has_table_privilege('authenticated', 'public.vista_search_history', 'insert,update,delete') and not has_table_privilege('anon', 'public.vista_search_history', 'select')
     and has_table_privilege('service_role', 'public.vista_search_history', 'insert') and has_table_privilege('service_role', 'public.vista_search_history', 'update')
     and not (select prosecdef from pg_proc where oid = to_regprocedure('public.vista_search_movers(uuid,text,integer,integer,integer)'))
-    and not has_function_privilege('authenticated', to_regprocedure('public.vista_search_history_retention()'), 'execute') end)
+    and not has_function_privilege('authenticated', to_regprocedure('public.vista_search_history_retention()'), 'execute') end),
+ ('advisor follow-up (advisories.sql): explicit deny on the service-only host table, property selection without security definer',
+  exists(select 1 from pg_policies where schemaname = 'public' and tablename = 'vista_spider_hosts' and policyname = 'spider_hosts_no_api_access')
+    and not (select prosecdef from pg_proc where oid = 'public.vista_select_property(uuid,text,text)'::regprocedure)
+    and coalesce((select not prosecdef from pg_proc where oid = to_regprocedure('public.vista_select_analytics_property(uuid,text)')), false)
+    and not has_column_privilege('authenticated', 'public.vista_connections', 'secret', 'update')
+    and not has_function_privilege('authenticated', 'public.vista_capture_revision()', 'execute') and not has_function_privilege('anon', 'public.vista_capture_revision()', 'execute'))
 )
 select check_name, coalesce(ok, false) as ok from checks;

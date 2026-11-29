@@ -22,7 +22,8 @@ Validation uses isolated PostgreSQL only, with no paid resources.
 | 8 | `database/receipts.sql` | Applied and verified (29 Nov 2026) | 1 |
 | 9 | `database/connections-analytics.sql` | Applied and verified (29 Nov 2026) | 7 |
 | 10 | `database/search-history.sql` | **Not applied** | 1 |
-| check | `database/verify-new-migrations.sql` | Read-only, 13 checks. On production today: 12 true and the search-history check false (not an error) until 10 is applied; then 13/13 | 5–10 |
+| 11 | `database/advisories.sql` (Supabase advisor follow-up, see [security-advisories.md](security-advisories.md)) | **Not applied** | 7, 9, 10 |
+| check | `database/verify-new-migrations.sql` | Read-only, 14 checks. On production today, 12 are true. The search-history and advisor rows read false (not an error) until 10 and 11 are applied; then 14/14 | 5–11 |
 
 Each migration runs in one transaction (`begin … commit`). It either applies completely or not at all. Each one creates only new objects, so it changes nothing that already exists.
 
@@ -77,12 +78,13 @@ The suite builds two throwaway databases:
 - **strict:** no default privileges, so only the migrations' explicit grants count;
 - **supabase:** Supabase's default privileges, which grant everything to `anon`, `authenticated` and `service_role`, so the migrations' revocations must close them.
 
-Both databases get `database/test/supabase-shim.sql`, which provides the Supabase roles, `auth.users` and `auth.uid()` from the request JWT claims. Then all ten migrations are applied in the order above. The same checks run against both:
+Both databases get `database/test/supabase-shim.sql`, which provides the Supabase roles, `auth.users` and `auth.uid()` from the request JWT claims. Then all eleven migrations are applied in the order above. The same checks run against both:
 
 | Check | Result on PostgreSQL 16.15 (29 Nov 2026) |
 |---|---|
 | All ten migrations apply in order; RLS on every new table | Pass (both modes) |
-| `verify-new-migrations.sql` reports all 13 checks as passed | Pass |
+| `verify-new-migrations.sql` reports all 14 checks as passed | Pass |
+| Advisor follow-up (`advisories.sql`). Every function signed-in users can call was tried by anonymous callers, viewers, editors of another organisation and non-members; all got `42501`, or a no-op for job cancellation. Property selection runs with the caller's rights and can update only the two property columns. Only three documented definer functions stay callable. The workspace-history trigger still records after its `EXECUTE` grant was revoked | Pass (both modes) |
 | Previous claim design fails with SQLSTATE 0A000 | Reproduced |
 | One job per host, highest priority first, crawl delay (including a 600-second delay), one lease in flight per host, batch clamped to 1–10 | Pass |
 | Expired leases reclaimed and fenced, back-off of `attempts × 300` seconds, third attempt final, a job completes once | Pass |
@@ -109,8 +111,8 @@ It is not PostgREST itself, so the Supabase API path is confirmed by the product
 Steps 2 and 3 are done for migrations 5–9: they were applied on 29 November 2026 and verified 12/12. Do not run them again. Until step 6, nothing turns on scheduled monitoring.
 
 1. **Optional preview.** Supabase branching is a paid feature and is not used. The isolated validation above replaces it.
-2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. Only `search-history.sql` remains.
-3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql`, all 13 rows must show `ok = true`.
+2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. `search-history.sql` and then `advisories.sql` remain.
+3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql` and `advisories.sql`, all 14 rows must show `ok = true`.
 4. **Check the service role key.** Confirm that `VISTA_SUPABASE_SERVICE_ROLE_KEY` is set in Vercel (Production). `CRON_SECRET` and `VISTA_TOKEN_ENCRYPTION_KEY` are already set.
 5. **Connection smoke test.** This needs the Google OAuth client. Follow the R1 smoke test in [provider-setup.md](provider-setup.md): connect, choose a property, then disconnect. A sitemap submission must return a receipt with an approval ID, and submitting the same confirmation again must return `replayed: true`.
 6. **Worker smoke test.** This turns scheduled monitoring on:
