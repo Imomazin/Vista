@@ -14,6 +14,8 @@ A configured credential is not proof of provider access: only a passing smoke te
 
 **Baseline (29 Nov 2026):** `main` at `127758379cc38dcb6264398ec3e80bf9fe393486` (#50). Production reports its deployed commit at `https://vista.ambidexters.com/api/version`. Migrations 1–9 are applied, and `verify-new-migrations.sql` returned 12/12 when those were the only checks. Applying `search-history.sql`, `advisories.sql`, `attempts.sql` and `interventions.sql` brings the total to 16.
 
+**Configuration health.** The deployment owner can see, in Studio → Portfolio → *Deployment health* (`/api/health`), what each capability still needs on the running deployment: missing environment variables (presence only, never values), migrations not applied (tables probed with the service role), scheduling flags still off, and adapters not built. *Ready* means configured, not live-tested. The per-engine view is in [engine-matrix.md](engine-matrix.md).
+
 ## Platform
 
 | Dependency | Status | Where | Environment variable | Owner action | Smoke test |

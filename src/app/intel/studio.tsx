@@ -26,6 +26,7 @@ import SocialStudio from './studio-social';
 import ShopifyChanges from './studio-shopify';
 import Onboarding from './studio-onboarding';
 import UsagePanel from './studio-usage';
+import HealthPanel from './studio-health';
 import GitHubRemediation from './studio-github';
 import VistaChart from './vista-chart';
 import './intel.css';
@@ -234,6 +235,7 @@ export default function Studio({ data, tab, onTab, goMeasurements }: { data: Wor
         <div className="table-scroll"><table className="studio-table"><thead><tr><th>Client</th><th>Intelligence Index</th><th>Coverage</th><th>Findings</th><th>Critical / high</th><th>Last investigated</th><th></th></tr></thead><tbody>{data.projects.map(p => { const r = rows.find(x => x.id === p.id); return <tr key={p.id}><th scope="row">{p.name}</th><td>{r ? r.index ?? 'Not calculated' : '—'}</td><td>{r ? Math.round(r.coverage * 100) + '%' : '—'}</td><td>{r?.findings ?? '—'}</td><td>{r?.critical ?? '—'}</td><td>{r ? r.at.slice(0, 10) : 'Not investigated'}</td><td><button className="link-button" onClick={() => { setProjectId(p.id); rememberProject(p.id); onTab(r ? 'cockpit' : 'brief'); }}>Open</button></td></tr>; })}</tbody></table></div>
       </section>
       <UsagePanel organisationId={session.authenticated ? session.organisationId : null}/>
+      {session.owner && session.organisationId && <HealthPanel organisationId={session.organisationId}/>}
       <CreateClient compact/>
     </div>;
   }

@@ -473,3 +473,5 @@ a.rec-value{text-decoration:none}a.rec-value:hover{text-decoration:underline}
 .onboarding-steps li{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:start;padding:8px 10px;border:1px solid var(--iv-line);border-radius:12px}
 .onboarding-steps li>span:first-child{font-weight:700;text-align:center}.onboarding-steps li div{display:flex;flex-direction:column;gap:2px;min-width:0}.onboarding-steps small{color:var(--iv-sub)}
 .onboarding-done>span:first-child{color:var(--iv-emerald)}.onboarding-waiting{opacity:.75}.onboarding-collapsed{margin-bottom:10px}
+/* Deployment health (mandate 3, P0) */
+.health-ready td:nth-child(3){color:var(--iv-emerald)}.health-blocked td:nth-child(3){color:var(--iv-warn)}.health-disabled td:nth-child(3),.health-not-built td:nth-child(3){color:var(--iv-sub)}
