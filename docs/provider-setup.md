@@ -74,6 +74,17 @@ Refresh tokens are sealed with AES-256-GCM, bound to the organisation and provid
 | Expected cost | None (GitHub Apps and API access are free; Actions minutes and preview deployments follow the repository's own plan) |
 | Smoke test (owned repository only) | On an owned staging repository: 1. Install and choose the repository. 2. Preview a title change found by an investigation. 3. Approve: a pull request opens from `vista/…`, and the default branch is unchanged. 4. Let the checks and Vercel preview run, then merge in GitHub. 5. **Check status:** merged, checks passed, production deployment verified; a linked intervention becomes executed and starts measuring. 6. Re-run the investigation to confirm the fix on the live page |
 
+## Shopify: store SEO changes (implemented)
+
+1. In the [Shopify Dev Dashboard](https://shopify.dev/docs/apps/build/dev-dashboard), create an app owned by the VisTa owner (new admin-created custom apps cannot be made after 1 January 2026).
+2. Set the app URL to `https://vista.ambidexters.com` and the allowed redirection URL to exactly `https://vista.ambidexters.com/api/connections/shopify/callback`.
+3. Request the scopes `read_products,write_products` only.
+4. Set `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET` in Vercel (sensitive). `SHOPIFY_API_VERSION` is optional (default `2026-10`, a quarterly version such as `2027-01`). `VISTA_TOKEN_ENCRYPTION_KEY` and the service role are already required.
+5. **Smoke test** on a Shopify development store you own (free in the Partner or Dev Dashboard), never a client's live store:
+   1. In *Search & analytics → Store changes (Shopify)*, connect `your-dev-store.myshopify.com` and approve the install.
+   2. Preview a product's SEO title, approve it, and check the receipt reads *succeeded* and the title shows in Shopify admin.
+   3. Revert from the receipt, then disconnect and check VisTa no longer appears in the store's installed apps.
+
 ## Planned providers (callbacks not yet implemented)
 
 | Provider | Release | Official setup | App type and access | Scopes or permissions (planned, read-only first) | Eligibility, test accounts and cost |
@@ -84,5 +95,4 @@ Refresh tokens are sealed with AES-256-GCM, bound to the organisation and provid
 | Microsoft Advertising | R4 | [Microsoft Advertising API](https://learn.microsoft.com/advertising/guides/get-started) | Microsoft Entra app registration plus a developer token | `https://ads.microsoft.com/msads.manage` | Sandbox available; no API fee |
 | TikTok | R4 | [TikTok API for Business](https://business-api.tiktok.com/) | Marketing API developer app | Ads management and reporting scopes granted at app approval | App approval; no API fee |
 | YouTube | R4 | [YouTube Data API](https://developers.google.com/youtube/v3) | Google Cloud OAuth client (as above) | `https://www.googleapis.com/auth/youtube.readonly` (uploads need `youtube.upload` and an audit) | Free within quota |
-| Shopify | R1–R2 | [Shopify Partners](https://www.shopify.com/partners) | App in the Partner Dashboard (OAuth) or a store's custom app | `read_products`, `read_content`; `write_content` only for approved remediation | Free development store for testing |
 | Stripe | R5 | [Stripe Dashboard](https://dashboard.stripe.com/) | Test-mode keys and a webhook endpoint | Products, prices, subscriptions, usage records | Test mode is free; live mode charges per transaction and requires owner approval |

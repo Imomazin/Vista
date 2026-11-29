@@ -3,7 +3,8 @@
  * state and decides the outcome. They only read; they never repeat a change.
  */
 import { googleOAuthConfig, sealingKey } from "./connections";
-import { accessToken, githubInstallation, hubspotAccess, wordpressCredentials } from "./connections-store";
+import { accessToken, githubInstallation, hubspotAccess, shopifyAccess, wordpressCredentials } from "./connections-store";
+import { shopifyCaller, shopifyConfig, shopifyCurrent, shopifyFieldLabels, type ShopifyField } from "./shopify";
 import { branchFor, githubCaller, githubConfig, installationToken, prForBranch } from "./github-app";
 import { findCreatedSince, hubspotConfig } from "./hubspot";
 import type { Reconciler } from "./attempts";
@@ -23,6 +24,18 @@ export function reconcilers(): Record<string, Reconciler> {
       if (now === req.after) return { outcome: "succeeded", detail: "WordPress holds the new " + label + ".", reversible: true, undo: "Revert from this receipt: VisTa restores the previous " + label + " if it has not changed since." };
       if (now === req.before) return { outcome: "failed", detail: "WordPress still holds the previous " + label + "; the change did not take effect.", reversible: false, undo: "Nothing to undo." };
       return { outcome: "unverified", detail: "WordPress now holds a different " + label + " from both the previous and the approved value.", reversible: false, undo: "Check the item in WordPress." };
+    },
+    shopify: async a => {
+      const cfg = shopifyConfig();
+      if (!cfg) return { inconclusive: "Shopify connections are not configured." };
+      const req = a.request as { id?: string; field?: ShopifyField; before?: string; after?: string };
+      if (!req.id || !req.field || typeof req.after !== "string" || typeof req.before !== "string") return { inconclusive: "The attempt does not describe a Shopify change." };
+      const { shop, token } = await shopifyAccess(cfg.key, a.organisation_id);
+      const now = (await shopifyCurrent(shopifyCaller(shop, token, cfg.version), req.id, req.field)).value;
+      const label = shopifyFieldLabels[req.field].toLowerCase();
+      if (now === req.after) return { outcome: "succeeded", detail: "Shopify holds the new " + label + ".", reversible: true, undo: "Revert from this receipt: VisTa restores the previous " + label + " if it has not changed since." };
+      if (now === req.before) return { outcome: "failed", detail: "Shopify still holds the previous " + label + "; the change did not take effect.", reversible: false, undo: "Nothing to undo." };
+      return { outcome: "unverified", detail: "Shopify now holds a different " + label + " from both the previous and the approved value.", reversible: false, undo: "Check the item in Shopify." };
     },
     hubspot: async a => {
       const cfg = hubspotConfig();

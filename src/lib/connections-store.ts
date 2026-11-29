@@ -63,3 +63,13 @@ export async function githubInstallation(sealKey: Buffer, organisationId: string
   const { installationId } = JSON.parse(unseal(row.secret, sealKey, credentialAad(organisationId, "github"))) as { installationId: string };
   return { installationId, account: row.account, repo: row.property };
 }
+
+/** The organisation's Shopify store and access token, unsealed in memory on the server only (service role). */
+export async function shopifyAccess(sealKey: Buffer, organisationId: string, call: Call = provider): Promise<{ shop: string; token: string; account: string | null }> {
+  const key = serviceKey();
+  if (!key) throw new CloudError("Connections are not configured on this deployment.", 503);
+  const row = ((await call("/rest/v1/vista_connections?select=secret,account&organisation_id=eq." + organisationId + "&provider=eq.shopify", {}, key)) as { secret: string; account: string | null }[] | null)?.[0];
+  if (!row) throw new CloudError("This organisation has not connected Shopify yet.", 404);
+  const { shop, token } = JSON.parse(unseal(row.secret, sealKey, credentialAad(organisationId, "shopify"))) as { shop: string; token: string };
+  return { shop, token, account: row.account };
+}

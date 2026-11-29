@@ -22,7 +22,7 @@ test("Action catalogue: classification follows real connections and evidence, an
   assert.equal(classify({ rule: "broken-internal-links", connected: { github: true } }).class, "C", "an approved repository change through a pull request");
   assert.equal(classify({ rule: "broken-internal-links", connected: {} }).class, "E");
   assert.equal(classify({ rule: "thin-content", connected: { wordpress: true } }).class, "D", "no adapter: external implementation");
-  assert.equal(classify({ rule: "x", actionType: "shopify.content", connected: { shopify: true } }).class, "D", "an unbuilt adapter is never offered as executable");
+  assert.equal(classify({ rule: "x", actionType: "google-ads.campaign.paused", connected: { "google-ads": true } }).class, "D", "an unbuilt adapter is never offered as executable");
   assert.equal(classify({ rule: "title-length", confidence: "low", connected: { wordpress: true } }).class, "E", "low-confidence evidence blocks execution");
   assert.equal(classify({ rule: "title-length", actionType: "manual", connected: { wordpress: true } }).class, "C", "a manual intervention that has an adapter can be switched to it");
 });
