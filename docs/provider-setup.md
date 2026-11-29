@@ -14,7 +14,7 @@ Refresh tokens are sealed with AES-256-GCM, bound to the organisation and provid
 
 | Item | Contract |
 |---|---|
-| Official setup | [Google Cloud credentials](https://console.cloud.google.com/apis/credentials) and [Google Auth Platform](https://console.cloud.google.com/auth/overview). Enable the **Google Search Console API** and the **Google Analytics Data API** for the project |
+| Official setup | [Google Cloud credentials](https://console.cloud.google.com/apis/credentials) and [Google Auth Platform](https://console.cloud.google.com/auth/overview). Enable the **Google Search Console API**, the **Google Analytics Data API** and the **Google Analytics Admin API** (used only to list the GA4 properties the account can read) for the project |
 | App type | OAuth 2.0 Client ID, **Web application** |
 | Authorised redirect URI (implemented, exact) | `https://vista.ambidexters.com/api/connections/google/callback` (for another origin: `<VISTA_PUBLIC_ORIGIN>/api/connections/google/callback`) |
 | Authorised JavaScript origin | `https://vista.ambidexters.com` |
@@ -26,7 +26,8 @@ Refresh tokens are sealed with AES-256-GCM, bound to the organisation and provid
 | Expected cost | None. The APIs are free within Google's quotas |
 | Smoke test | 1. Sign in to VisTa as an organisation owner. 2. Studio → *Search & analytics* → **Connect Google**. 3. Approve. VisTa returns with `connection=connected`. 4. Choose a property; VisTa lists the last 28 days of queries and pages labelled *Measured* (source: Google Search Console API). 5. **Disconnect**: the response reports `revokedAtGoogle: true` |
 | Also built | URL Inspection (read-only, at most 200 a day per organisation); daily average-position trends for chosen queries with VisTa Pulse anomalies; sitemap listing; sitemap submission with the optional write scope, an explicit approval for each submission (an approval ID generated at confirmation) and an action receipt (`database/receipts.sql`) written by the server only after Google answers and confirmed by reading the sitemap back; repeating a confirmation returns the same receipt (`replayed: true`) without resubmitting |
-| Not yet built | GA4 tenant reports and stored Search Console history beyond Google's own retention (R1 continues) |
+| GA4 (built) | Studio → *Search & analytics* → **Load GA4 data**. VisTa lists the account's GA4 properties; if the Admin API is not enabled, the property ID can be entered. An owner or editor chooses the property, which is saved only after a report from it succeeds (`database/connections-analytics.sql`). The report, labelled *Measured*, covers the last 28 complete days and shows sessions, engaged sessions, engagement rate, users and key events by default channel group, plus organic-search landing pages as paths without query strings. It also shows 90 days of daily sessions and organic sessions with VisTa Pulse anomalies. Smoke test: load the report for a property you own and compare the channel totals with GA4 → Reports → Acquisition → Traffic acquisition for the same dates |
+| Not yet built | Stored Search Console and GA4 history beyond Google's own retention (R1 continues) |
 
 ## Planned providers (callbacks not yet implemented)
 

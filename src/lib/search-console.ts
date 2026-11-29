@@ -12,12 +12,12 @@ export const writeScope = "https://www.googleapis.com/auth/webmasters";
 export type GoogleCall = (url: string, init?: RequestInit) => Promise<unknown>;
 
 /** A bearer-authorised JSON call to Google with a timeout; errors become user-facing messages. */
-export function googleCaller(token: string, fetcher: typeof fetch = fetch): GoogleCall {
+export function googleCaller(token: string, fetcher: typeof fetch = fetch, service = "Google Search Console"): GoogleCall {
   return async (url, init = {}) => {
     const r = await fetcher(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(20000), headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...(init.headers || {}) } });
     if (r.status === 204) return null;
     const data = await r.json().catch(() => ({})) as { error?: { message?: string; status?: string } };
-    if (!r.ok) throw new CloudError("Google Search Console: " + (data.error?.message || "HTTP " + r.status).slice(0, 200), r.status === 403 ? 403 : r.status === 429 ? 429 : 502);
+    if (!r.ok) throw new CloudError(service + ": " + (data.error?.message || "HTTP " + r.status).slice(0, 200), r.status === 403 ? 403 : r.status === 429 ? 429 : 502);
     return data;
   };
 }

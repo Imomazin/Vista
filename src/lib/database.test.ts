@@ -26,7 +26,7 @@ const adminUrl = process.env.VISTA_TEST_DATABASE_URL || "";
 const skip = adminUrl ? false : "set VISTA_TEST_DATABASE_URL (scripts/validate-database.sh starts an isolated PostgreSQL)";
 /** Production order: the four already applied, then the four new migrations. */
 export const existingMigrations = ["foundation.sql", "jobs.sql", "ai-exposure.sql", "google-reports.sql"];
-export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql"];
+export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql"];
 const sqlFile = (name: string) => readFile(new URL("../../database/" + name, import.meta.url), "utf8");
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -123,7 +123,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
   const reset = () => pool.query("delete from vista_spider_queue; delete from vista_spider_hosts; delete from vista_spider_schedules;");
   const hostsReady = () => pool.query("update vista_spider_hosts set last_fetch = now() - interval '1 hour'");
   try {
-    await t.test("all eight migrations apply in production order; every new table has row-level security", async () => {
+    await t.test("all nine migrations apply in production order; every new table has row-level security", async () => {
       const r = await pool.query("select c.relname, c.relrowsecurity from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname = any($1) order by 1", [["vista_index_pages", "vista_index_observations", "vista_index_watches", "vista_spider_queue", "vista_spider_hosts", "vista_spider_schedules", "vista_connections", "vista_action_receipts"]]);
       assert.equal(r.rows.length, 8);
       assert.ok(r.rows.every(x => x.relrowsecurity), "RLS enabled on " + r.rows.filter(x => !x.relrowsecurity).map(x => x.relname));
@@ -131,7 +131,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
 
     await t.test("the read-only post-application check (database/verify-new-migrations.sql) reports every check as passed", async () => {
       const rows = (await pool.query(await sqlFile("verify-new-migrations.sql"))).rows as { check_name: string; ok: boolean }[];
-      assert.equal(rows.length, 11);
+      assert.equal(rows.length, 12);
       assert.deepEqual(rows.filter(r => !r.ok).map(r => r.check_name), []);
     });
 
@@ -293,6 +293,20 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
       await rejects(as(pool, user(ids.viewerA), "select vista_delete_connection($1, 'google')", [ids.orgA]), "42501", "a viewer cannot disconnect");
       assert.equal((await as(pool, user(ids.editorB), "select account from vista_connections")).rows.length, 0, "connection metadata is tenant-scoped");
       assert.equal((await as(pool, user(ids.viewerA), "select provider from vista_connections")).rows.length, 1);
+    });
+
+    await t.test("GA4 property selection: owners and editors of the organisation only, valid IDs only, cleared on reconnect", async () => {
+      const select = (who: Who, org: string, prop: string) => as(pool, who, "select vista_select_analytics_property($1, $2) as ok", [org, prop]).then(r => r.rows[0].ok as boolean);
+      await rejects(select(user(ids.viewerA), ids.orgA, "properties/123456"), "42501", "a viewer cannot choose the GA4 property");
+      await rejects(select(user(ids.editorB), ids.orgA, "properties/123456"), "42501", "another organisation cannot choose it");
+      await rejects(select(anon, ids.orgA, "properties/123456"), "42501", "anonymous visitors cannot call it");
+      await rejects(select(user(ids.editorA), ids.orgA, "properties/../x"), "23514", "only GA4 property IDs are stored");
+      assert.equal(await select(user(ids.editorA), ids.orgA, "properties/560772567"), true);
+      assert.equal((await as(pool, user(ids.viewerA), "select analytics_property from vista_connections where organisation_id = $1", [ids.orgA])).rows[0].analytics_property, "properties/560772567", "members read the selected property");
+      assert.equal((await as(pool, user(ids.editorB), "select analytics_property from vista_connections")).rows.length, 0);
+      await as(pool, service, "select vista_store_connection($1, 'google', 'other@a.example', '{}', 'v1.cccccccccccccccccccc', $2)", [ids.orgA, ids.ownerA]);
+      assert.deepEqual((await pool.query("select property, analytics_property from vista_connections where organisation_id = $1 and provider = 'google'", [ids.orgA])).rows[0], { property: null, analytics_property: null }, "reconnecting clears both selections");
+      await rejects(as(pool, user(ids.ownerA), "select vista_store_connection($1, 'google', 'x', '{}', 'v1.cccccccccccccccccccc', $2)", [ids.orgA, ids.ownerA]), "42501", "the replaced store function stays server-only");
     });
 
     await t.test("service role has the privileges the server uses, and receipts stay immutable even for it", async () => {
