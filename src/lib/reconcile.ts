@@ -15,10 +15,10 @@ export function reconcilers(): Record<string, Reconciler> {
     wordpress: async a => {
       const key = sealingKey();
       if (!key) return { inconclusive: "The credential key is not configured." };
-      const req = a.request as { kind?: WpKind; id?: number; field?: ChangeField; before?: string; after?: string };
+      const req = a.request as { kind?: WpKind; id?: number; field?: ChangeField; before?: string; after?: string; metaKey?: string };
       if (!req.kind || !req.id || !req.field || typeof req.after !== "string" || typeof req.before !== "string") return { inconclusive: "The attempt does not describe a WordPress change." };
       const { credentials } = await wordpressCredentials(key, a.organisation_id);
-      const now = await currentValue(credentials, req.kind, req.id, req.field);
+      const now = await currentValue(credentials, req.kind, req.id, req.field, undefined, req.metaKey);
       const label = fieldLabels[req.field].toLowerCase();
       if (now === req.after) return { outcome: "succeeded", detail: "WordPress holds the new " + label + ".", reversible: true, undo: "Revert from this receipt: VisTa restores the previous " + label + " if it has not changed since." };
       if (now === req.before) return { outcome: "failed", detail: "WordPress still holds the previous " + label + "; the change did not take effect.", reversible: false, undo: "Nothing to undo." };

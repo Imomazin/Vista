@@ -9,13 +9,13 @@ import { googleOAuthConfig } from "@/lib/connections";
 import { accessToken } from "@/lib/connections-store";
 import { googleCaller } from "@/lib/search-console";
 import { approvalId, receiptById } from "@/lib/receipts";
-import { applyChange, changeValue, fieldLabels, receiptAction, resolveTarget, revokeWordPress, verifyWordPress, wordpressSite, type ChangeField, type WpKind } from "@/lib/wordpress";
+import { applyChange, changeValue, fieldLabels, receiptAction, resolveTarget, revokeWordPress, seoCompatibility, verifyWordPress, wordpressSite, type ChangeField, type WpKind } from "@/lib/wordpress";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-const fields = new Set<ChangeField>(["title", "excerpt", "alt_text"]);
+const fields = new Set<ChangeField>(["title", "excerpt", "alt_text", "meta_description", "seo_title"]);
 const headers = { "Cache-Control": "no-store" };
 const field = (v: unknown): ChangeField => { if (typeof v !== "string" || !fields.has(v as ChangeField)) throw new CloudError("Choose a supported field.", 400); return v as ChangeField; };
 
@@ -61,13 +61,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ disconnected: true, revokedAtWordPress: revoked }, { headers });
     }
     const { credentials } = await wordpressCredentials(key, org);
-    const proposalFor = (kind: WpKind, id: number, f: ChangeField, link: string, before: string, after: string, revertOf: string | null): Proposal =>
-      ({ provider: "wordpress", action: revertOf ? "wordpress.revert" : receiptAction(kind, f), target: link, request: { site: credentials.site, kind, id, field: f, before, after, ...(revertOf ? { revertOf } : {}) } });
+    if (body.action === "compatibility") return NextResponse.json(await seoCompatibility(credentials), { headers });
+    const proposalFor = (kind: WpKind, id: number, f: ChangeField, link: string, before: string, after: string, revertOf: string | null, metaKey?: string): Proposal =>
+      ({ provider: "wordpress", action: revertOf ? "wordpress.revert" : receiptAction(kind, f), target: link, request: { site: credentials.site, kind, id, field: f, before, after, ...(metaKey ? { metaKey } : {}), ...(revertOf ? { revertOf } : {}) } });
     if (body.action === "preview") {
       const f = field(body.field), value = changeValue(f, body.value);
       const target = await resolveTarget(credentials, String(body.url || "").slice(0, 2048), f);
       return NextResponse.json({ target: { kind: target.kind, id: target.id, link: target.link, field: f, label: fieldLabels[f] }, before: target.current, after: value, unchanged: target.current === value,
-        proposalHash: proposalHash(proposalFor(target.kind, target.id, f, target.link, target.current, value, null)) }, { headers });
+        proposalHash: proposalHash(proposalFor(target.kind, target.id, f, target.link, target.current, value, null, target.metaKey)), ...(target.metaKey ? { metaKey: target.metaKey } : {}) }, { headers });
     }
     if (body.action !== "apply" && body.action !== "revert") throw new CloudError("Choose a supported action.", 400);
     if (body.approve !== true) throw new CloudError("Changing the website needs your approval.", 400);
@@ -77,14 +78,14 @@ export async function POST(request: Request) {
       const f = field(body.field), value = changeValue(f, body.value);
       if (typeof body.expected !== "string" || typeof body.proposalHash !== "string") throw new CloudError("Preview the change before approving it.", 400);
       const target = await resolveTarget(credentials, String(body.url || "").slice(0, 2048), f);
-      proposal = proposalFor(target.kind, target.id, f, target.link, body.expected, value, null); expectedHash = body.proposalHash;
+      proposal = proposalFor(target.kind, target.id, f, target.link, body.expected, value, null, target.metaKey); expectedHash = body.proposalHash;
     } else {
       const original = await receiptById(org, String(body.receiptId || ""));
-      const req = original?.request as { kind?: WpKind; id?: number; field?: ChangeField; before?: string; after?: string } | undefined;
+      const req = original?.request as { kind?: WpKind; id?: number; field?: ChangeField; before?: string; after?: string; metaKey?: string } | undefined;
       if (!original || original.provider !== "wordpress" || original.outcome !== "succeeded" || !original.reversible || !req?.kind || !req.id || !req.field || typeof req.before !== "string" || typeof req.after !== "string") throw new CloudError("This receipt cannot be reverted.", 400);
-      proposal = proposalFor(req.kind, req.id, field(req.field), original.target, req.after, req.before, original.id);
+      proposal = proposalFor(req.kind, req.id, field(req.field), original.target, req.after, req.before, original.id, req.metaKey);
     }
-    const req = proposal.request as { kind: WpKind; id: number; field: ChangeField; before: string; after: string; revertOf?: string };
+    const req = proposal.request as { kind: WpKind; id: number; field: ChangeField; before: string; after: string; revertOf?: string; metaKey?: string };
     // Linked to an Activation intervention: capture the Search Console baseline before the change.
     const interventionId = typeof body.interventionId === "string" && /^[0-9a-f-]{36}$/i.test(body.interventionId) ? body.interventionId : null;
     if (interventionId) {
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
     const label = fieldLabels[req.field].toLowerCase();
     // Recorded as an attempt before WordPress is called; the verified outcome becomes the receipt.
     const run = await executeApproved({ organisationId: org, approvalId: approval, approvedBy: user.id, approvedAt: new Date().toISOString(), proposal, expectedHash }, async () => {
-      const result = await applyChange(credentials, { kind: req.kind, id: req.id, field: req.field }, req.after, req.before);
+      const result = await applyChange(credentials, { kind: req.kind, id: req.id, field: req.field, metaKey: req.metaKey }, req.after, req.before);
       return result.verified
         ? { outcome: "succeeded" as const, detail: "WordPress now holds the new " + label + " (read back).", reversible: true, undo: req.revertOf ? "Apply the original change again from its receipt." : "Revert from this receipt: VisTa restores the previous " + label + " if it has not changed since." }
         : { outcome: "unverified" as const, detail: "WordPress accepted the change, but reading it back returned a different value.", reversible: false, undo: "Check the item in WordPress." };

@@ -9,7 +9,7 @@ function wordpressFixture() {
     pages: [{ id: 7, slug: "about", status: "publish", link: "", title: { raw: "About" } }],
     posts: [{ id: 9, slug: "ibms-guide", status: "publish", link: "", title: { raw: "IBMS guide" }, excerpt: { raw: "Old excerpt" } }],
     media: [{ id: 31, source_url: "", alt_text: "", media_details: { sizes: { medium: { source_url: "" } } } }],
-    lyingReadBack: false, revoked: [] as string[], users: { "vista-editor": "editor", "site-admin": "administrator", "author-only": "author" } as Record<string, string>,
+    lyingReadBack: false, revoked: [] as string[], namespaces: ["wp/v2"] as string[], users: { "vista-editor": "editor", "site-admin": "administrator", "author-only": "author" } as Record<string, string>,
   };
   const password = "abcdefghijklmnopqrstuvwx";
   const caps = (role: string) => role === "author" ? { edit_posts: true, upload_files: true } : { edit_posts: true, edit_pages: true, edit_others_posts: true, edit_others_pages: true, edit_published_posts: true, edit_published_pages: true, upload_files: true, ...(role === "administrator" ? { manage_options: true } : {}) };
@@ -22,6 +22,7 @@ function wordpressFixture() {
     const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
     const p = url.pathname.replace(/^\/wp-json/, "");
+    if (p === "/" || p === "") return send(200, { namespaces: state.namespaces });
     if (p === "/wp/v2/users/me") return send(200, { username: user, roles: [state.users[user]], capabilities: caps(state.users[user]) });
     if (p === "/wp/v2/users/me/application-passwords/introspect") return send(200, { uuid: "app-1" });
     if (req.method === "DELETE" && p === "/wp/v2/users/me/application-passwords/app-1") { state.revoked.push("app-1"); return send(200, { deleted: true }); }
@@ -35,7 +36,7 @@ function wordpressFixture() {
     const item = list.find(i => i.id === Number(m[2]));
     if (!item) return send(404, { code: "rest_post_invalid_id" });
     if (req.method === "POST") {
-      for (const [k, v] of Object.entries(body)) { if (k === "alt_text") item.alt_text = v; else item[k] = { raw: v }; }
+      for (const [k, v] of Object.entries(body)) { if (k === "alt_text") item.alt_text = v; else if (k === "meta") item.meta = { ...(item.meta as object || {}), ...(v as object) }; else item[k] = { raw: v }; }
       return send(200, item);
     }
     return send(200, state.lyingReadBack ? { ...item, title: { raw: "Something else" } } : item);
@@ -116,5 +117,27 @@ test("WordPress (fixture): disconnecting revokes the Application Password in use
     await assert.rejects(pinnedTransport("GET", origin + "/wp-json/moved", null, "Basic x"), /redirected/);
     await assert.rejects(pinnedTransport("GET", "http://example.com/wp-json/", null, "Basic x"), /HTTPS only/, "credentials never travel over plain HTTP");
     await assert.rejects(applyChange(creds, { kind: "page", id: Number("7/../1"), field: "title" }, "x", "y"), /cannot be changed/);
+  });
+});
+
+test("WordPress (fixture): SEO plugin fields are changed only when exposed through the REST API; otherwise the limitation is disclosed", async () => {
+  await withSite(async ({ origin, creds, state }) => {
+    const { applyChange, resolveTarget, seoCompatibility } = await import("./wordpress");
+    state.namespaces = ["wp/v2", "yoast/v1"];
+    const hidden = await seoCompatibility(creds);
+    assert.deepEqual([hidden.plugins, hidden.metaDescription.writable], [["Yoast SEO"], false]);
+    assert.match(hidden.metaDescription.reason, /Yoast SEO keeps this field outside the WordPress REST API/);
+    await assert.rejects(resolveTarget(creds, origin + "/about/", "meta_description"), /not writable through the WordPress REST API/);
+    state.namespaces = ["wp/v2", "rankmath/v1"];
+    (state.pages[0] as Record<string, unknown>).meta = { rank_math_description: "Old description", unrelated: "x" };
+    const exposed = await seoCompatibility(creds);
+    assert.deepEqual([exposed.metaDescription.writable, exposed.metaDescription.plugin, exposed.metaDescription.key], [true, "Rank Math", "rank_math_description"]);
+    const target = await resolveTarget(creds, origin + "/about/", "meta_description");
+    assert.deepEqual([target.current, target.metaKey], ["Old description", "rank_math_description"]);
+    const r = await applyChange(creds, target, "IBMS portfolio training for biomedical scientists.", "Old description");
+    assert.equal(r.verified, true);
+    assert.equal(((state.pages[0] as Record<string, unknown>).meta as Record<string, string>).rank_math_description, "IBMS portfolio training for biomedical scientists.");
+    assert.equal(((state.pages[0] as Record<string, unknown>).meta as Record<string, string>).unrelated, "x", "other meta is untouched");
+    await assert.rejects(applyChange(creds, { ...target, metaKey: "_wp_page_template" }, "x", "IBMS portfolio training for biomedical scientists."), /not writable/, "only known SEO keys can be written");
   });
 });
