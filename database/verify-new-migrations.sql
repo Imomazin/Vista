@@ -1,6 +1,6 @@
 -- Read-only check after applying index.sql, spider.sql, connections.sql, receipts.sql (Issue #46) and
--- connections-analytics.sql, search-history.sql, advisories.sql and attempts.sql. 15 checks: the rows
--- for migrations not yet applied read false (not an error).
+-- connections-analytics.sql, search-history.sql, advisories.sql, attempts.sql and interventions.sql.
+-- 16 checks: the rows for migrations not yet applied read false (not an error).
 -- Run it in the Supabase SQL editor: every row must show ok = true. It reads only the catalogue and
 -- changes nothing. The same script runs in src/lib/database.test.ts against both validation databases.
 with checks(check_name, ok) as (values
@@ -65,6 +65,13 @@ with checks(check_name, ok) as (values
     and not has_function_privilege('authenticated', to_regprocedure('public.vista_begin_attempt(uuid,uuid,uuid,timestamptz,text,text,text,text,jsonb,integer)'), 'execute')
     and not has_function_privilege('authenticated', to_regprocedure('public.vista_finish_attempt(uuid,text,text,boolean,text,boolean)'), 'execute')
     and not has_table_privilege('authenticated', 'public.vista_action_attempts', 'insert,update,delete') and not has_table_privilege('anon', 'public.vista_action_attempts', 'select')
-    and exists(select 1 from pg_constraint where conrelid = 'public.vista_action_attempts'::regclass and contype = 'u' and pg_get_constraintdef(oid) = 'UNIQUE (organisation_id, approval_id)') end)
+    and exists(select 1 from pg_constraint where conrelid = 'public.vista_action_attempts'::regclass and contype = 'u' and pg_get_constraintdef(oid) = 'UNIQUE (organisation_id, approval_id)') end),
+ ('intervention register (interventions.sql): tenant-scoped, server-only execution and measurement, append-only history',
+  case when to_regclass('public.vista_interventions') is null or to_regclass('public.vista_intervention_events') is null or to_regclass('public.vista_measurements') is null then false
+  else (select count(*) = 3 and bool_and(relrowsecurity) from pg_class where relnamespace = 'public'::regnamespace and relname in ('vista_interventions', 'vista_intervention_events', 'vista_measurements'))
+    and exists(select 1 from pg_trigger where tgrelid = 'public.vista_interventions'::regclass and tgname = 'vista_intervention_guard')
+    and not has_table_privilege('authenticated', 'public.vista_intervention_events', 'insert,update,delete') and not has_table_privilege('authenticated', 'public.vista_measurements', 'insert,update,delete')
+    and not has_column_privilege('authenticated', 'public.vista_interventions', 'evidence', 'update') and not has_column_privilege('authenticated', 'public.vista_interventions', 'targets', 'update')
+    and not has_function_privilege('authenticated', to_regprocedure('public.vista_append_event(uuid,uuid,uuid,text,jsonb)'), 'execute') and not has_table_privilege('anon', 'public.vista_interventions', 'select') end)
 )
 select check_name, coalesce(ok, false) as ok from checks;

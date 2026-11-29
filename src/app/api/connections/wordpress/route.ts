@@ -4,6 +4,10 @@ import { credentialAad, seal, sealingKey } from "@/lib/connections";
 import { storeConnection, wordpressCredentials, connectionsConfigured } from "@/lib/connections-store";
 import { executeApproved, proposalHash, reconcileAttempts, type Proposal } from "@/lib/attempts";
 import { reconcilers } from "@/lib/reconcile";
+import { captureBaseline, recordExecution } from "@/lib/activation-store";
+import { googleOAuthConfig } from "@/lib/connections";
+import { accessToken } from "@/lib/connections-store";
+import { googleCaller } from "@/lib/search-console";
 import { approvalId, receiptById } from "@/lib/receipts";
 import { applyChange, changeValue, fieldLabels, receiptAction, resolveTarget, revokeWordPress, verifyWordPress, wordpressSite, type ChangeField, type WpKind } from "@/lib/wordpress";
 
@@ -81,6 +85,12 @@ export async function POST(request: Request) {
       proposal = proposalFor(req.kind, req.id, field(req.field), original.target, req.after, req.before, original.id);
     }
     const req = proposal.request as { kind: WpKind; id: number; field: ChangeField; before: string; after: string; revertOf?: string };
+    // Linked to an Activation intervention: capture the Search Console baseline before the change.
+    const interventionId = typeof body.interventionId === "string" && /^[0-9a-f-]{36}$/i.test(body.interventionId) ? body.interventionId : null;
+    if (interventionId) {
+      const cfg = googleOAuthConfig();
+      if (cfg) await accessToken(cfg, org).then(t => t.property ? captureBaseline({ organisationId: org, interventionId, g: googleCaller(t.token), property: t.property, actor: user.id }) : null).catch(() => null);
+    }
     const label = fieldLabels[req.field].toLowerCase();
     // Recorded as an attempt before WordPress is called; the verified outcome becomes the receipt.
     const run = await executeApproved({ organisationId: org, approvalId: approval, approvedBy: user.id, approvedAt: new Date().toISOString(), proposal, expectedHash }, async () => {
@@ -91,7 +101,9 @@ export async function POST(request: Request) {
     });
     if (run.state === "pending") return NextResponse.json({ pending: true, attemptId: run.attemptId, message: "The change was sent to WordPress; VisTa is completing the receipt from the site's state. Do not repeat it." }, { status: 202, headers });
     const receipt = await receiptById(org, run.receiptId);
-    return NextResponse.json({ receipt, replayed: run.state === "replayed" }, { headers });
+    let linked: { measuring: boolean } | null = null;
+    if (interventionId && run.state === "finished" && receipt?.outcome === "succeeded") linked = await recordExecution({ organisationId: org, interventionId, receiptId: run.receiptId, actor: user.id }).catch(() => null);
+    return NextResponse.json({ receipt, replayed: run.state === "replayed", intervention: linked }, { headers });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message.slice(0, 220) : "WordPress request failed." }, { status: e instanceof CloudError ? e.status : 502, headers });
   }

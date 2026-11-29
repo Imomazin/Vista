@@ -19,11 +19,12 @@ import ExecutiveStudio from './executive-studio';
 import PulseMonitor from './studio-pulse';
 import GoogleConnection from './studio-connections';
 import WordPressChanges from './studio-wordpress';
+import ActivationStudio from './studio-activation';
 import VistaChart from './vista-chart';
 import './intel.css';
 
 export const studioTabs = [
-  ['brief', 'Brief'], ['cockpit', 'Cockpit'], ['technical', 'Technical SEO'], ['content', 'Content'], ['authority', 'Authority & trust'], ['competitors', 'Competitors'], ['geo', 'GEO & AI search'], ['search', 'Search & analytics'], ['findings', 'Findings'], ['monitoring', 'Monitoring'], ['decisions', 'Decision Room'], ['executive', 'Executive Studio'], ['portfolio', 'Portfolio'],
+  ['brief', 'Brief'], ['cockpit', 'Cockpit'], ['technical', 'Technical SEO'], ['content', 'Content'], ['authority', 'Authority & trust'], ['competitors', 'Competitors'], ['geo', 'GEO & AI search'], ['search', 'Search & analytics'], ['findings', 'Findings'], ['monitoring', 'Monitoring'], ['decisions', 'Decision Room'], ['activation', 'Activation Studio'], ['executive', 'Executive Studio'], ['portfolio', 'Portfolio'],
 ] as const;
 export type StudioTab = typeof studioTabs[number][0];
 
@@ -207,6 +208,7 @@ export default function Studio({ data, tab, onTab, goMeasurements }: { data: Wor
         {tab === 'findings' && <FindingsPanel inv={inv} analysis={analysis}/>}
         {tab === 'monitoring' && <PulseMonitor history={history} current={inv} scheduling={Boolean(capabilities?.spider)} organisationId={session.authenticated ? session.organisationId : null}/>}
         {tab === 'decisions' && <DecisionsPanel inv={inv} analysis={analysis} onChange={persist}/>}
+        {tab === 'activation' && <ActivationStudio organisationId={session.authenticated ? session.organisationId : null} projectId={inv.projectId} investigationId={inv.id} findings={analysis.findings} valuePerClick={inv.settings?.valuePerClick ?? null} currency={inv.settings?.currency || 'GBP'}/>}
         {tab === 'executive' && <ExecutiveStudio inv={inv} analysis={analysis} projectName={project?.name || inv.brief.brand}/>}
       </> : inv && !inv.pages.length && !running ? <p className="empty-copy">This investigation has no page evidence yet. Resume or retry it above, or start a new investigation.</p> : null}
     {!hasProjects && <CreateClient/>}

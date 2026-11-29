@@ -24,7 +24,8 @@ Validation uses isolated PostgreSQL only, with no paid resources.
 | 10 | `database/search-history.sql` | **Not applied** | 1 |
 | 11 | `database/advisories.sql` (Supabase advisor follow-up, see [security-advisories.md](security-advisories.md)) | **Not applied** | 7, 9, 10 |
 | 12 | `database/attempts.sql` (durable execution attempts: the action outbox) | **Not applied** | 8, 11 |
-| check | `database/verify-new-migrations.sql` | Read-only, 15 checks. On production today, 12 are true. The rows for 10–12 read false (not an error) until those are applied; then 15/15 | 5–12 |
+| 13 | `database/interventions.sql` (Activation Studio: interventions, history, measurements) | **Not applied** | 8, 12 |
+| check | `database/verify-new-migrations.sql` | Read-only, 16 checks. On production today, 12 are true. The rows for 10–13 read false (not an error) until those are applied; then 16/16 | 5–13 |
 
 Each migration runs in one transaction (`begin … commit`). It either applies completely or not at all. Each one creates only new objects, so it changes nothing that already exists.
 
@@ -79,12 +80,13 @@ The suite builds two throwaway databases:
 - **strict:** no default privileges, so only the migrations' explicit grants count;
 - **supabase:** Supabase's default privileges, which grant everything to `anon`, `authenticated` and `service_role`, so the migrations' revocations must close them.
 
-Both databases get `database/test/supabase-shim.sql`, which provides the Supabase roles, `auth.users` and `auth.uid()` from the request JWT claims. Then all twelve migrations are applied in the order above. The same checks run against both:
+Both databases get `database/test/supabase-shim.sql`, which provides the Supabase roles, `auth.users` and `auth.uid()` from the request JWT claims. Then all thirteen migrations are applied in the order above. The same checks run against both:
 
 | Check | Result on PostgreSQL 16.15 (29 Nov 2026) |
 |---|---|
 | All ten migrations apply in order; RLS on every new table | Pass (both modes) |
-| `verify-new-migrations.sql` reports all 15 checks as passed | Pass |
+| `verify-new-migrations.sql` reports all 16 checks as passed | Pass |
+| Intervention register (`interventions.sql`). Owners and editors create interventions; viewers, other organisations, a forged `created_by`, a non-proposed start state and contact details in evidence are refused. One open intervention per finding and project. People cannot set executed, measuring or measured, nor edit evidence or targets. The execution path changes only before work starts. Dependencies stay within the same organisation, and work waits for them. History is append-only and not writable by browsers. Tenants are isolated. Server path: baseline (impression-weighted, once per intervention), then execution linked to a receipt (another organisation's intervention is refused), then a 28-day window, then measurement only after Google's data is final (outcome *improved*, +70 clicks). A manual action is reported done and measured but never marked executed | Pass (both modes) |
 | Durable attempts (`attempts.sql`). Approvals are bound to an owner or editor, the proposal hash, the target and a 15-minute expiry. Viewers, other organisations and expired approvals are refused, and so are secrets in the request. A repeated approval returns the same attempt; a reused one with a different hash or target is refused. Finishing creates the receipt atomically, exactly once, even hours after approval during reconciliation. Ten inconclusive checks close an attempt as unverified. Browser roles cannot begin, finish or alter attempts. End to end: when the receipt write fails after the provider acted, the attempt stays open, a repeat does not execute again, and reconciliation receipts it | Pass (both modes) |
 | Advisor follow-up (`advisories.sql`). Every function signed-in users can call was tried by anonymous callers, viewers, editors of another organisation and non-members; all got `42501`, or a no-op for job cancellation. Property selection runs with the caller's rights and can update only the two property columns. Only three documented definer functions stay callable. The workspace-history trigger still records after its `EXECUTE` grant was revoked | Pass (both modes) |
 | Previous claim design fails with SQLSTATE 0A000 | Reproduced |
@@ -113,8 +115,8 @@ It is not PostgREST itself, so the Supabase API path is confirmed by the product
 Steps 2 and 3 are done for migrations 5–9: they were applied on 29 November 2026 and verified 12/12. Do not run them again. Until step 6, nothing turns on scheduled monitoring.
 
 1. **Optional preview.** Supabase branching is a paid feature and is not used. The isolated validation above replaces it.
-2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. `search-history.sql`, `advisories.sql` and `attempts.sql` remain, in that order.
-3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql`, `advisories.sql` and `attempts.sql`, all 15 rows must show `ok = true`.
+2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. `search-history.sql`, `advisories.sql`, `attempts.sql` and `interventions.sql` remain, in that order.
+3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql`, `advisories.sql`, `attempts.sql` and `interventions.sql`, all 16 rows must show `ok = true`.
 4. **Check the service role key.** Confirm that `VISTA_SUPABASE_SERVICE_ROLE_KEY` is set in Vercel (Production). `CRON_SECRET` and `VISTA_TOKEN_ENCRYPTION_KEY` are already set.
 5. **Connection smoke test.** This needs the Google OAuth client. Follow the R1 smoke test in [provider-setup.md](provider-setup.md): connect, choose a property, then disconnect. A sitemap submission must return a receipt with an approval ID, and submitting the same confirmation again must return `replayed: true`.
 6. **Worker smoke test.** This turns scheduled monitoring on:
@@ -135,6 +137,8 @@ The new migrations only add objects. Before any data matters, run this to undo t
 
 ```sql
 begin;
+drop table if exists public.vista_measurements, public.vista_intervention_events, public.vista_interventions;
+drop function if exists public.vista_intervention_guard(), public.vista_intervention_created(), public.vista_append_event(uuid, uuid, uuid, text, jsonb);
 drop function if exists public.vista_begin_attempt(uuid, uuid, uuid, timestamptz, text, text, text, text, jsonb, integer), public.vista_finish_attempt(uuid, text, text, boolean, text, boolean), public.vista_note_reconcile(uuid, text);
 drop table if exists public.vista_action_attempts;
 drop function if exists public.vista_search_movers(uuid, text, integer, integer, integer), public.vista_search_series(uuid, text, text[], date), public.vista_search_history_retention();

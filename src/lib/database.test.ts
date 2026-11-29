@@ -24,12 +24,14 @@ import type { GoogleCall } from "./search-console";
 import type { ActionReceipt as Receipt } from "./receipts";
 import { searchMovers, storedTrends, syncSearchHistory } from "./search-history";
 import { executeApproved, proposalHash, reconcileAttempts, type Proposal } from "./attempts";
+import { interventionRow } from "./activation";
+import { captureBaseline, measureDue, recordExecution, scheduleAfterReport } from "./activation-store";
 
 const adminUrl = process.env.VISTA_TEST_DATABASE_URL || "";
 const skip = adminUrl ? false : "set VISTA_TEST_DATABASE_URL (scripts/validate-database.sh starts an isolated PostgreSQL)";
 /** Production order: the four already applied, then the four new migrations. */
 export const existingMigrations = ["foundation.sql", "jobs.sql", "ai-exposure.sql", "google-reports.sql"];
-export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql"];
+export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql", "interventions.sql"];
 const sqlFile = (name: string) => readFile(new URL("../../database/" + name, import.meta.url), "utf8");
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -110,6 +112,11 @@ function restAdapter(pool: pg.Pool, tokens: Record<string, Who>) {
       // Rows are serialised to JSON as PostgREST does (dates as strings, numerics as numbers).
       return (await as(pool, who, `select to_jsonb(x) as v from (select ${cols.join(", ")} from public.${table}` + (filters.length ? " where " + filters.map(([k], i) => k + " = $" + (i + 1)).join(" and ") : "") + ") x", filters.map(f => f[1]))).rows.map(r => r.v);
     }
+    if (init.method === "PATCH") {
+      const sets = Object.keys(body).map(ident), filters = [...u.searchParams].filter(([k]) => !["select", "order", "limit"].includes(k)).map(([k, v]) => { assert.ok(v.startsWith("eq.")); return [ident(k), v.slice(3)]; });
+      const r = await as(pool, who, `update public.${table} set ${sets.map((c, i) => c + " = $" + (i + 1)).join(", ")} where ${filters.map(([k], i) => k + " = $" + (sets.length + i + 1)).join(" and ")} returning to_jsonb(${table}.*) as v`, [...sets.map(c => param(body[c])), ...filters.map(f => f[1])]);
+      return r.rows.map(x => x.v);
+    }
     const rows = (Array.isArray(body) ? body : [body]) as Record<string, unknown>[], cols = Object.keys(rows[0]).map(ident);
     const conflict = u.searchParams.get("on_conflict"), prefer = new Headers(init.headers).get("prefer") || "";
     const onConflict = !conflict ? "" : " on conflict (" + conflict.split(",").map(ident).join(", ") + ")" + (prefer.includes("ignore-duplicates") ? " do nothing" : " do update set " + cols.map(c => c + " = excluded." + c).join(", "));
@@ -127,7 +134,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
   const reset = () => pool.query("delete from vista_spider_queue; delete from vista_spider_hosts; delete from vista_spider_schedules;");
   const hostsReady = () => pool.query("update vista_spider_hosts set last_fetch = now() - interval '1 hour'");
   try {
-    await t.test("all twelve migrations apply in production order; every new table has row-level security", async () => {
+    await t.test("all thirteen migrations apply in production order; every new table has row-level security", async () => {
       const r = await pool.query("select c.relname, c.relrowsecurity from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname = any($1) order by 1", [["vista_index_pages", "vista_index_observations", "vista_index_watches", "vista_spider_queue", "vista_spider_hosts", "vista_spider_schedules", "vista_connections", "vista_action_receipts"]]);
       assert.equal(r.rows.length, 8);
       assert.ok(r.rows.every(x => x.relrowsecurity), "RLS enabled on " + r.rows.filter(x => !x.relrowsecurity).map(x => x.relname));
@@ -135,7 +142,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
 
     await t.test("the read-only post-application check (database/verify-new-migrations.sql) reports every check as passed", async () => {
       const rows = (await pool.query(await sqlFile("verify-new-migrations.sql"))).rows as { check_name: string; ok: boolean }[];
-      assert.equal(rows.length, 15);
+      assert.equal(rows.length, 16);
       assert.deepEqual(rows.filter(r => !r.ok).map(r => r.check_name), []);
     });
 
@@ -476,6 +483,76 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
         const rec = await reconcileAttempts({ wordpress: async () => outcome }, { call: base, minutes: 0, organisationId: ids.orgA });
         assert.equal(rec.finished, 1);
         assert.equal((await pool.query("select r.outcome from vista_action_attempts a join vista_action_receipts r on r.id = a.receipt_id where a.approval_id = $1", [lostApproval])).rows[0].outcome, "succeeded", "the executed change is receipted, not lost");
+      } finally { process.env = env; }
+    });
+
+    await t.test("interventions: owners and editors plan, people cannot record execution or measurement, history is append-only, tenants are isolated", async () => {
+      const finding = { id: "title-length", evidenceId: "A-TITLE", engine: 1 as const, title: "Titles are too long", severity: "medium" as const, confidence: "high" as const, evidenceClass: "observed" as const, summary: "Truncated titles.", evidence: ["/about: 78 characters"], recommendation: "Shorten titles.", metric: "Titles within 15–60 characters.", source: "VisTa crawl", collectedAt: "2026-11-28T10:00:00Z", affected: [{ url: "https://a.example/about/", detail: "78" }, { url: "https://a.example/courses/", detail: "91" }], affectedCount: 2, module: "on-page" as const, impact: 3 as const, effort: "low" as const };
+      const row = (who: string, org = ids.orgA, f = finding) => interventionRow(f, { organisationId: org, projectId: "p1", investigationId: "inv-1", userId: who, wordpress: true });
+      const insert = (who: Who, r: Record<string, unknown>) => as(pool, who, "insert into vista_interventions(" + Object.keys(r).join(", ") + ") values (" + Object.keys(r).map((_, i) => "$" + (i + 1)).join(", ") + ") returning id, status", Object.values(r).map(v => v !== null && typeof v === "object" ? JSON.stringify(v) : v)).then(x => x.rows[0] as { id: string; status: string });
+      await rejects(insert(user(ids.viewerA), row(ids.viewerA)), "42501", "a viewer cannot create");
+      await rejects(insert(user(ids.editorB), row(ids.editorB)), "42501", "another organisation cannot create in A");
+      await rejects(insert(user(ids.editorA), row(ids.ownerA)), "42501", "created_by cannot be forged");
+      await rejects(insert(user(ids.editorA), { ...row(ids.editorA), status: "executed" }), "42501", "a new intervention starts as proposed");
+      await rejects(insert(user(ids.editorA), { ...row(ids.editorA), evidence: { note: "contact me@a.example", email: "x" } }), "23514", "no contact details in the evidence snapshot");
+      const a = await insert(user(ids.editorA), row(ids.editorA));
+      await rejects(insert(user(ids.ownerA), row(ids.ownerA)), "23505", "one open intervention per finding and project");
+      const b = await insert(user(ids.editorA), row(ids.editorA, ids.orgA, { ...finding, id: "image-alt", title: "Images lack alternative text" }));
+      const setStatus = (who: Who, id: string, status: string) => as(pool, who, "update vista_interventions set status = $1 where id = $2 returning status", [status, id]).then(x => x.rows[0]?.status);
+      for (const forbidden of ["executed", "measuring", "measured", "in_progress"]) await rejects(setStatus(user(ids.editorA), a.id, forbidden), "42501", "editor: proposed → " + forbidden);
+      assert.equal(await setStatus(user(ids.viewerA), a.id, "approved"), undefined, "a viewer's update reaches no row");
+      assert.equal(await setStatus(user(ids.editorB), a.id, "approved"), undefined, "nor does another organisation's");
+      assert.equal(await setStatus(user(ids.editorA), a.id, "approved"), "approved");
+      await rejects(as(pool, user(ids.editorA), "update vista_interventions set targets = '[]' where id = $1", [a.id]), "42501", "targets are not updatable");
+      await rejects(as(pool, user(ids.editorA), "update vista_interventions set evidence = '{}' where id = $1", [a.id]), "42501", "evidence is not updatable");
+      assert.equal((await as(pool, user(ids.editorA), "update vista_interventions set action_type = 'manual' where id = $1 returning action_type", [a.id])).rows[0].action_type, "manual", "the execution path can change before work starts");
+      await as(pool, user(ids.editorA), "update vista_interventions set action_type = 'wordpress.title' where id = $1", [a.id]);
+      // Dependencies: same organisation only, and work waits for them.
+      await rejects(as(pool, user(ids.editorA), "update vista_interventions set depends_on = array[$1::uuid] where id = $2", [a.id, a.id]), "23503", "an intervention cannot depend on itself");
+      await as(pool, user(ids.editorA), "update vista_interventions set depends_on = array[$1::uuid], owner_label = 'Web team', due = '2026-12-15', priority = 80 where id = $2", [a.id, b.id]);
+      await setStatus(user(ids.editorA), b.id, "approved");
+      await rejects(setStatus(user(ids.editorA), b.id, "in_progress"), "55000", "work waits for the dependency");
+      const events = (await pool.query("select kind, detail from vista_intervention_events where intervention_id = $1 order by id", [b.id])).rows;
+      assert.deepEqual(events.map(e => e.kind), ["created", "planned", "status"]);
+      assert.equal(events[1].detail.owner, "Web team");
+      for (const sql of ["insert into vista_intervention_events(intervention_id, organisation_id, kind) values ('" + a.id + "', '" + ids.orgA + "', 'note')", "update vista_intervention_events set kind = 'note'", "delete from vista_intervention_events", "insert into vista_measurements(intervention_id, organisation_id, source, metric, baseline) values ('" + a.id + "', '" + ids.orgA + "', 'crawl', 'xx', '{}')", "select vista_append_event('" + a.id + "', '" + ids.orgA + "', null, 'note', '{}')"])
+        await rejects(as(pool, user(ids.ownerA), sql), "42501", "owner session: " + sql.slice(0, 50));
+      assert.equal((await as(pool, user(ids.editorB), "select count(*)::int as n from vista_interventions")).rows[0].n, 0, "another organisation sees no interventions");
+      assert.equal((await as(pool, user(ids.editorB), "select count(*)::int as n from vista_intervention_events")).rows[0].n, 0, "or their history");
+      assert.equal((await as(pool, user(ids.viewerA), "select count(*)::int as n from vista_interventions")).rows[0].n, 2, "members read their organisation's register");
+      // The server path: baseline before the change, execution from a receipt, measurement after the window.
+      const env = { ...process.env };
+      process.env.VISTA_SUPABASE_SERVICE_ROLE_KEY = "service-token";
+      try {
+        const call = restAdapter(pool, { "service-token": service });
+        const before = { rows: [{ keys: ["https://a.example/about/"], clicks: 100, impressions: 5000, position: 9 }, { keys: ["https://a.example/courses/"], clicks: 50, impressions: 2500, position: 7 }] };
+        const after = { rows: [{ keys: ["https://a.example/about/"], clicks: 160, impressions: 5200, position: 6 }, { keys: ["https://a.example/courses/"], clicks: 60, impressions: 2600, position: 6 }] };
+        let phase: "before" | "after" = "before";
+        const g: GoogleCall = async () => (phase === "before" ? before : after);
+        const t0 = new Date("2026-11-29T10:00:00Z");
+        const base = await captureBaseline({ organisationId: ids.orgA, interventionId: a.id, g, property: "sc-domain:a.example", actor: ids.editorA, call, now: t0 });
+        assert.deepEqual(base?.metrics, { clicks: 150, impressions: 7500, ctr: 0.02, position: 8.3, pagesWithData: 2, pages: 2 });
+        assert.equal(await captureBaseline({ organisationId: ids.orgA, interventionId: a.id, g, property: "sc-domain:a.example", actor: ids.editorA, call, now: t0 }), null, "one baseline per intervention");
+        await rejects(recordExecution({ organisationId: ids.orgB, interventionId: a.id, receiptId: randomUUID(), actor: ids.editorA, call }).catch(e => { throw Object.assign(e, { code: e.status === 404 ? "404" : e.code }); }), "404", "an intervention of another organisation cannot be linked");
+        const receipt = (await as(pool, service, "select vista_record_receipt($1, $2, gen_random_uuid(), now(), 'wordpress', 'wordpress.page.title', 'https://a.example/about/', '{}', 'succeeded', 'read back', true, 'revert') as id", [ids.orgA, ids.editorA])).rows[0].id as string;
+        assert.deepEqual(await recordExecution({ organisationId: ids.orgA, interventionId: a.id, receiptId: receipt, actor: ids.editorA, call, now: t0 }), { measuring: true });
+        const m = (await pool.query("select status, window_start::text, window_end::text, receipt_id from vista_measurements where intervention_id = $1", [a.id])).rows[0];
+        assert.deepEqual(m, { status: "scheduled", window_start: "2026-12-02", window_end: "2026-12-29", receipt_id: receipt });
+        assert.deepEqual(await measureDue({ organisationId: ids.orgA, g, call, now: new Date("2026-12-20T00:00:00Z") }), { due: 0, measured: 0, insufficient: 0, waiting: 1 }, "not before the window's data is final");
+        phase = "after";
+        assert.deepEqual(await measureDue({ organisationId: ids.orgA, g, call, now: new Date("2027-01-02T00:00:00Z") }), { due: 1, measured: 1, insufficient: 0, waiting: 0 });
+        const outcome = (await pool.query("select outcome->>'direction' as direction, (outcome->'change'->>'clicks')::int as clicks from vista_measurements where intervention_id = $1", [a.id])).rows[0];
+        assert.deepEqual(outcome, { direction: "improved", clicks: 70 });
+        assert.equal((await pool.query("select status from vista_interventions where id = $1", [a.id])).rows[0].status, "measured");
+        assert.deepEqual((await pool.query("select kind from vista_intervention_events where intervention_id = $1 order by id", [a.id])).rows.map(r => r.kind), ["created", "status", "baseline", "status", "executed", "status", "status", "measured"], "created, approved, baseline, executed (status and event), measuring, measured (status and outcome event)");
+        // A manual action is reported done by a person, then measured; it is never marked executed.
+        const manual = await insert(user(ids.editorA), interventionRow({ ...finding, id: "thin-content", title: "Thin content" }, { organisationId: ids.orgA, projectId: "p1", investigationId: null, userId: ids.editorA, wordpress: false }));
+        await setStatus(user(ids.editorA), manual.id, "approved");
+        phase = "before"; await captureBaseline({ organisationId: ids.orgA, interventionId: manual.id, g, property: "sc-domain:a.example", actor: ids.editorA, call, now: t0 });
+        assert.equal(await setStatus(user(ids.editorA), manual.id, "reported_done"), "reported_done");
+        assert.deepEqual(await scheduleAfterReport({ organisationId: ids.orgA, interventionId: manual.id, call, now: t0 }), { measuring: true });
+        assert.equal((await pool.query("select status from vista_interventions where id = $1", [manual.id])).rows[0].status, "measuring");
+        assert.equal((await pool.query("select count(*)::int as n from vista_intervention_events where intervention_id = $1 and kind = 'executed'", [manual.id])).rows[0].n, 0, "no execution event for a manual action");
       } finally { process.env = env; }
     });
 
