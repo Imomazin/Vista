@@ -1,4 +1,5 @@
--- Read-only check after applying index.sql, spider.sql, connections.sql and receipts.sql (Issue #46).
+-- Read-only check after applying index.sql, spider.sql, connections.sql, receipts.sql (Issue #46) and
+-- connections-analytics.sql.
 -- Run it in the Supabase SQL editor: every row must show ok = true. It reads only the catalogue and
 -- changes nothing. The same script runs in src/lib/database.test.ts against both validation databases.
 with checks(check_name, ok) as (values
@@ -35,6 +36,11 @@ with checks(check_name, ok) as (values
  ('schedules and queue refuse URLs with query strings or fragments',
   (select count(*) = 2 from pg_constraint where contype = 'c' and conrelid in ('public.vista_spider_schedules'::regclass, 'public.vista_spider_queue'::regclass) and pg_get_constraintdef(oid) like '%[?#]%')),
  ('MinHash signatures are stored as bigint[] (unsigned 32-bit values)',
-  (select format_type(atttypid, atttypmod) = 'bigint[]' from pg_attribute where attrelid = 'public.vista_index_observations'::regclass and attname = 'signature'))
+  (select format_type(atttypid, atttypmod) = 'bigint[]' from pg_attribute where attrelid = 'public.vista_index_observations'::regclass and attname = 'signature')),
+ ('GA4 property: members read it, owners and editors choose it, the store function stays server-only',
+  has_column_privilege('authenticated', 'public.vista_connections', 'analytics_property', 'select') and has_function_privilege('authenticated', 'public.vista_select_analytics_property(uuid,text)', 'execute')
+    and not has_function_privilege('anon', 'public.vista_select_analytics_property(uuid,text)', 'execute')
+    and not has_function_privilege('authenticated', 'public.vista_store_connection(uuid,text,text,text[],text,uuid)', 'execute')
+    and has_function_privilege('service_role', 'public.vista_store_connection(uuid,text,text,text[],text,uuid)', 'execute'))
 )
 select check_name, coalesce(ok, false) as ok from checks;
