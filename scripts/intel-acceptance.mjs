@@ -79,7 +79,7 @@ if (!["complete", "partial"].includes(job.status)) report.problems.push({ step: 
 await page.locator(".ipulse").screenshot({ path: join(out, "04-pulse-complete.png") });
 await shot("05-cockpit");
 
-const tabs = ["Technical SEO", "Content", "Authority & trust", "Competitors", "GEO & AI search", "Search & analytics", "Findings", "Monitoring", "Decision Room", "Executive Studio", "Portfolio"];
+const tabs = ["Technical SEO", "Content", "Authority & trust", "Competitors", "GEO & AI search", "Search & analytics", "Findings", "Monitoring", "Decision Room", "Campaign Studio", "Executive Studio", "Portfolio"];
 for (const [i, tab] of tabs.entries()) {
   await page.getByRole("navigation", { name: "Studio sections" }).getByRole("button", { name: tab, exact: true }).click();
   await page.waitForTimeout(1500);
@@ -137,6 +137,26 @@ await page.locator(".decision-buttons button", { hasText: "Approve" }).first().c
 await page.locator(".interventions input").first().fill("Head of Digital");
 await page.waitForTimeout(800); await shot("24-decision-room");
 log("Decision recorded");
+
+// Campaign Studio: a Google Search draft from the site's own text, completed and exported paused.
+await page.getByRole("navigation", { name: "Studio sections" }).getByRole("button", { name: "Campaign Studio", exact: true }).click();
+await page.getByRole("button", { name: "New Google Search draft" }).click();
+await page.getByLabel("Proposed daily budget").fill("20");
+await page.getByLabel("Maximum cost per click").fill("1.5");
+await page.getByLabel("Special ad category").selectOption("none");
+await page.waitForTimeout(1200);
+const campaignIssues = await page.locator(".campaign-checks .error").allTextContents();
+// The fixture sites are served over plain HTTP, which drafts refuse as landing pages; anything else is a problem.
+if (campaignIssues.length) { log("Campaign draft validation", campaignIssues.join(" | ")); if (campaignIssues.some(i => !/must use HTTPS/.test(i))) report.problems.push({ campaign: campaignIssues }); }
+else {
+  const [csv] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download Google Ads Editor CSV" }).click()]);
+  const file = join(out, csv.suggestedFilename()); await csv.saveAs(file); report.downloads.push(csv.suggestedFilename());
+  const text = (await import("node:fs")).readFileSync(file, "utf8");
+  if (!/,Search,Paused,20,Manual CPC,/.test(text) || /,Enabled,/i.test(text)) report.problems.push({ campaign: "export is not paused-only" });
+  log("Campaign draft exported paused", csv.suggestedFilename());
+}
+if (!(await page.getByText("every serving entity PAUSED").count())) report.problems.push({ campaign: "request preview is not paused-only" });
+await shot("24b-campaign-studio");
 
 // Executive Studio exports (board presentation).
 await page.getByRole("navigation", { name: "Studio sections" }).getByRole("button", { name: "Executive Studio", exact: true }).click();

@@ -150,6 +150,8 @@ export type InvestigationSettings = {
   valuePerClick?: number | null;
   targets?: Record<string, number>;
   decisions?: { id: string; at: string; interventionId: string; decision: "approved" | "deferred" | "rejected"; note: string }[];
+  /** Campaign Studio drafts (mandate §6); never sent anywhere without an approved, paused-only submission. */
+  campaigns?: import("../campaigns").CampaignDraft[];
 };
 
 export type StageStatus = "pending" | "active" | "complete" | "partial" | "failed" | "skipped";
