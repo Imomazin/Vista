@@ -3,7 +3,8 @@
  * state and decides the outcome. They only read; they never repeat a change.
  */
 import { googleOAuthConfig, sealingKey } from "./connections";
-import { accessToken, wordpressCredentials } from "./connections-store";
+import { accessToken, hubspotAccess, wordpressCredentials } from "./connections-store";
+import { findCreatedSince, hubspotConfig } from "./hubspot";
 import type { Reconciler } from "./attempts";
 import { googleCaller, sitemapStatus, sitemapUndo } from "./search-console";
 import { currentValue, fieldLabels, type ChangeField, type WpKind } from "./wordpress";
@@ -21,6 +22,23 @@ export function reconcilers(): Record<string, Reconciler> {
       if (now === req.after) return { outcome: "succeeded", detail: "WordPress holds the new " + label + ".", reversible: true, undo: "Revert from this receipt: VisTa restores the previous " + label + " if it has not changed since." };
       if (now === req.before) return { outcome: "failed", detail: "WordPress still holds the previous " + label + "; the change did not take effect.", reversible: false, undo: "Nothing to undo." };
       return { outcome: "unverified", detail: "WordPress now holds a different " + label + " from both the previous and the approved value.", reversible: false, undo: "Check the item in WordPress." };
+    },
+    hubspot: async a => {
+      const cfg = hubspotConfig();
+      if (!cfg) return { inconclusive: "HubSpot connections are not configured." };
+      const req = a.request as { contactKey?: string; dealKey?: string; pipelineId?: string; dealId?: string; fromStageId?: string; toStageId?: string };
+      const { h } = await hubspotAccess(cfg, a.organisation_id);
+      if (a.action === "hubspot.deal.stage" && req.dealId) {
+        const d = await h("/crm/v3/objects/deals/" + req.dealId + "?properties=dealstage") as { properties: { dealstage?: string } };
+        if (d.properties.dealstage === req.toStageId) return { outcome: "succeeded", detail: "HubSpot holds the new stage.", reversible: true, undo: "Move the deal back to its previous stage." };
+        if (d.properties.dealstage === req.fromStageId) return { outcome: "failed", detail: "The deal is still in its previous stage; the change did not take effect.", reversible: false, undo: "Nothing to undo." };
+        return { outcome: "unverified", detail: "The deal is now in a different stage from both.", reversible: false, undo: "Check the deal in HubSpot." };
+      }
+      const object = a.action === "hubspot.deal.create" ? "deals" : "contacts", digest = object === "deals" ? req.dealKey : req.contactKey;
+      if (!digest) return { inconclusive: "The attempt holds no record key." };
+      const id = await findCreatedSince(h, cfg.key, object, digest, a.created_at, object === "deals" ? req.pipelineId : undefined);
+      if (id) return { outcome: "unverified", detail: "A matching " + object.slice(0, -1) + " (HubSpot ID " + id + ") was created after the approval; the remaining steps could not be confirmed.", reversible: false, undo: "Check the record in HubSpot." };
+      return { inconclusive: "No matching new record yet; an existing record may have been used." };
     },
     google: async a => {
       const cfg = googleOAuthConfig();

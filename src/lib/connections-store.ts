@@ -3,8 +3,9 @@
  * service role and are unsealed in memory to obtain short-lived access tokens; they are never returned.
  */
 import { CloudError, provider } from "./cloud";
-import { credentialAad, refreshAccess, unseal, type OAuthConfig } from "./connections";
+import { credentialAad, refreshAccess, seal, unseal, type OAuthConfig } from "./connections";
 import type { WpCredentials } from "./wordpress";
+import { hubspotCaller, refreshHubSpot, type HubSpotConfig } from "./hubspot";
 import { serviceKey } from "./intel/spider";
 
 type Call = typeof provider;
@@ -37,4 +38,17 @@ export async function wordpressCredentials(sealKey: Buffer, organisationId: stri
   if (!row) throw new CloudError("This organisation has not connected WordPress yet.", 404);
   const credentials = JSON.parse(unseal(row.secret, sealKey, credentialAad(organisationId, "wordpress"))) as WpCredentials;
   return { credentials, account: row.account };
+}
+
+/** A fresh HubSpot access token for the organisation (refresh token unsealed in memory; re-sealed if HubSpot rotates it). */
+export async function hubspotAccess(cfg: HubSpotConfig, organisationId: string, call: Call = provider, fetcher: typeof fetch = fetch) {
+  const key = serviceKey();
+  if (!key) throw new CloudError("Connections are not configured on this deployment.", 503);
+  const rows = await call("/rest/v1/vista_connections?select=secret,account,scopes,connected_by&organisation_id=eq." + organisationId + "&provider=eq.hubspot", {}, key) as { secret: string; account: string | null; scopes: string[]; connected_by: string }[] | null;
+  const row = rows?.[0];
+  if (!row) throw new CloudError("This organisation has not connected HubSpot yet.", 404);
+  const refresh = unseal(row.secret, cfg.key, credentialAad(organisationId, "hubspot"));
+  const t = await refreshHubSpot(cfg, refresh, fetcher);
+  if (t.refreshToken !== refresh) await storeConnection({ organisationId, provider: "hubspot", account: row.account || "", scopes: row.scopes || [], sealed: seal(t.refreshToken, cfg.key, credentialAad(organisationId, "hubspot")), userId: row.connected_by }, call);
+  return { h: hubspotCaller(t.accessToken, fetcher), scopes: row.scopes || [], account: row.account, refresh: t.refreshToken };
 }

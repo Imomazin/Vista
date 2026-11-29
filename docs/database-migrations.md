@@ -29,6 +29,26 @@ Validation uses isolated PostgreSQL only, with no paid resources.
 
 Each migration runs in one transaction (`begin … commit`). It either applies completely or not at all. Each one creates only new objects, so it changes nothing that already exists.
 
+## Consolidated outstanding sequence (P0)
+
+**Production state.** Production (audited 29 Nov 2026 at `ab3a230`) has migrations 1–9, with `verify-new-migrations.sql` at 12/12. The repository contains no newer migrations than those below. The production database itself is not readable from engineering sessions, so confirm with the verification script before applying.
+
+| Step | Apply | Depends on | Adds | Security validation (PostgreSQL 16, strict and Supabase-default modes) |
+|---|---|---|---|---|
+| 1 | `search-history.sql` | 1 (organisations), 7 (connections, for the property) | Tenant-private search history, movers, series, retention | Members read their own organisation only; browsers cannot write or run retention; the functions run with the caller's rights |
+| 2 | `advisories.sql` | 7, 9, 10 | Explicit deny on the host table; invoker property selection; trigger function revoke | Privileged-function matrix: anon, viewers, other organisations and non-members are refused; only three documented definer functions remain callable |
+| 3 | `attempts.sql` | 8 (receipts), 11 | Durable execution attempts; the `unverified` receipt outcome | Server-only begin and finish; approval bound to member, hash, target and expiry; idempotent; no secrets or contact details in requests |
+| 4 | `interventions.sql` | 8, 12 | Intervention register, append-only history, measurements | Lifecycle enforced in the database; only the server records executed or measured; evidence and targets immutable; tenant isolation |
+
+```
+foundation(1) ─┬─ connections(7) ─┬─ connections-analytics(9) ─┐
+               │                  └──────────────────────────── advisories(11) ── attempts(12) ── interventions(13)
+               ├─ receipts(8) ────────────────────────────────────────────────────┘
+               └─ search-history(10) ─────────────────────────────┘ (advisories applies after it)
+```
+
+Apply the four files once each, in this order, in the Supabase SQL editor. Each must end with `COMMIT`. Then run `database/verify-new-migrations.sql`: all 16 rows must be `true`. Rows for migrations not yet applied read `false`, never an error, so the script can also show progress part-way. Rollback SQL is under *Rollback* below.
+
 ## What Issue #46 changed
 
 1. **Spider claim (`spider.sql`).** The old claim used `SELECT DISTINCT ON (host) … FOR UPDATE SKIP LOCKED`, which PostgreSQL rejects with `0A000: FOR UPDATE is not allowed with DISTINCT clause`. The validation suite reproduces that error from the old design, kept in `database/test/previous-spider-claim.sql`. The new claim works in four steps:

@@ -58,6 +58,17 @@ A configured credential is not proof of provider access: only a passing smoke te
 | Credential | An Application Password for that user, entered in Studio → *Search & analytics* → *Website changes (WordPress)*. It is sealed in the connection store, not in an environment variable, and revoked at the site on disconnect |
 | Smoke test | 1. Connect. 2. Preview and approve a title change, then check the read-back receipt. 3. Edit the title in WordPress, then re-approve the old preview: VisTa refuses with "changed since the preview". 4. Revert from the receipt. 5. Repeat for an excerpt and an image's alternative text. 6. Disconnect: `revokedAtWordPress: true` |
 
+## HubSpot (CRM and revenue, R2)
+
+| Item | Value |
+|---|---|
+| Status | Implemented and fixture-tested; **blocked** on the HubSpot app and a developer test account |
+| Account | A HubSpot developer account with a public app, plus a developer **test account** for Scenario B |
+| Redirect URI (implemented, exact) | `https://vista.ambidexters.com/api/connections/hubspot/callback` |
+| Scopes | `oauth crm.objects.contacts.read crm.objects.contacts.write crm.objects.companies.read crm.objects.companies.write crm.objects.deals.read crm.objects.deals.write crm.objects.owners.read` |
+| Environment variables | `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET` (Vercel, Production, sensitive); needs `VISTA_SUPABASE_SERVICE_ROLE_KEY` and migration 12 (`attempts.sql`) for writes |
+| Smoke test | Scenario B in [provider-setup.md](provider-setup.md): connect, then record a synthetic lead with company and task, repeat with no duplicates, create a deal, move its stage, check the receipts, and disconnect with revocation |
+
 ## Other configured services (existing)
 
 | Service | Environment variables | Notes |
@@ -69,4 +80,4 @@ A configured credential is not proof of provider access: only a passing smoke te
 
 ## Not requested yet (not implemented)
 
-HubSpot OAuth (R2), Google Ads, Meta, LinkedIn, Microsoft Advertising, TikTok, YouTube publishing (R3–R4), GitHub App remediation and Stripe (R5). Their setup contracts are in [provider-setup.md](provider-setup.md). Callback URIs will be listed here once each callback is built. No credentials should be created for them before then.
+Google Ads, Meta, LinkedIn, Microsoft Advertising, TikTok, YouTube publishing (R3–R4), GitHub App remediation and Stripe (R5). Their setup contracts are in [provider-setup.md](provider-setup.md). Callback URIs will be listed here once each callback is built. No credentials should be created for them before then.
