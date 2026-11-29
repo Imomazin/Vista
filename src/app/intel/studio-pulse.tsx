@@ -29,7 +29,7 @@ function Scheduling({ current, enabled, organisationId }: { current: Investigati
       setState(r.ok ? d.scheduled + ' page' + (d.scheduled === 1 ? '' : 's') + ' will be recrawled every ' + d.everyDays + ' days by VisTa Spider.' : d.error || 'Scheduling failed.');
     } catch { setState('Scheduling failed.'); }
   }
-  if (!enabled) return <p className="rec-note">Scheduled monitoring is not active on this deployment. The owner enables it by applying <code>database/index.sql</code> and <code>database/spider.sql</code> in Supabase and setting <code>CRON_SECRET</code> and <code>VISTA_SUPABASE_SERVICE_ROLE_KEY</code> in Vercel; VisTa Spider then recrawls watched pages on a schedule. Until then Pulse updates whenever an investigation runs.</p>;
+  if (!enabled) return <p className="rec-note">Scheduled monitoring is not active on this deployment. The owner enables it by applying and verifying <code>database/index.sql</code> and <code>database/spider.sql</code> in Supabase (<code>docs/database-migrations.md</code>), then setting <code>VISTA_SPIDER_ENABLED=1</code> in Vercel alongside <code>CRON_SECRET</code> and <code>VISTA_SUPABASE_SERVICE_ROLE_KEY</code>; VisTa Spider then recrawls watched pages on a schedule. Until then Pulse updates whenever an investigation runs.</p>;
   if (!organisationId) return <p className="rec-note">Sign in to an organisation to schedule recrawls of this client&apos;s priority pages.</p>;
   return <div className="pulse-schedule"><button className="ghost-button" onClick={schedule}>Monitor {urls.length} priority page{urls.length === 1 ? '' : 's'} weekly</button>{state && <small role="status">{state}</small>}</div>;
 }

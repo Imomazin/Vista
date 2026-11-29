@@ -27,6 +27,10 @@ export async function readJson(request:Request,max=3_000_000){
 }
 export async function provider(path:string,init:RequestInit={},token?:string){
  const config=cloudConfig();if(!config)throw new CloudError('Cloud workspace is not configured.',503);
+ return providerAt(config,path,init,token);
+}
+/** The provider call against an explicit origin and key (used by provider, and by local database validation). */
+export async function providerAt(config:{url:string;key:string},path:string,init:RequestInit={},token?:string){
  let response:Response;try{response=await fetch(config.url+path,{...init,cache:'no-store',signal:AbortSignal.timeout(10000),headers:{apikey:config.key,...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json',...init.headers}});}catch{throw new CloudError('Cloud provider could not be reached. Local work is unchanged.',503);}
  if(!response.ok){if(response.status===429)throw new CloudError('Provider request limit reached. Try again later.',429);if(response.status===409)throw new CloudError('Cloud workspace changed. Reload before saving.',409);if(response.status===401||response.status===403)throw new CloudError('Sign in again or ask your organisation owner for access.',response.status);throw new CloudError('Cloud request failed. Check provider configuration and try again.',502);}
  return response.status===204?null:response.json();

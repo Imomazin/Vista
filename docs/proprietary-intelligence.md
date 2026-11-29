@@ -29,7 +29,7 @@ VisTa never presents an estimate as a Google search volume, a ranking, a backlin
 - Controlled JavaScript rendering with open-source Playwright and an open-source Chromium build inside the existing Vercel functions. Every browser subrequest passes the same public-address and SSRF checks. Rendering is used only when the static HTML is a JavaScript shell. It respects robots.txt and has per-investigation and daily budgets.
 - Content fingerprints and near-duplicate detection (SimHash over normalised text).
 - Change detection against earlier observations (VisTa's own or archived).
-- Persistent queues, scheduled recrawling and distributed workers. These use a Postgres queue (`database/spider.sql`, leased jobs with `FOR UPDATE SKIP LOCKED`) and a cron-invoked worker. Each worker processes bounded batches, and several invocations can run concurrently without double work. They are activated only after the owner applies the migration and sets `CRON_SECRET` and `VISTA_SUPABASE_SERVICE_ROLE_KEY`.
+- Persistent queues, scheduled recrawling and distributed workers. These use a Postgres queue (`database/spider.sql`) and a cron-invoked worker. A claim locks each host's politeness row and then one ready job of that host, both with `FOR UPDATE SKIP LOCKED`, and leases the job. Each worker processes bounded batches; several invocations can run concurrently with no double work, no host fetched within its crawl delay and one lease in flight per host. This was validated on PostgreSQL 16; see [database-migrations.md](database-migrations.md). Scheduled monitoring is activated only after the owner applies and verifies the migrations and sets `VISTA_SPIDER_ENABLED=1`, in addition to `CRON_SECRET` and `VISTA_SUPABASE_SERVICE_ROLE_KEY`.
 - Intelligent prioritisation: page value from role (offering, pricing, conversion, trust), internal-link authority (Graph), sitemap priority and change frequency, and last-changed date.
 
 ### 2. VisTa Index (observations)
@@ -37,7 +37,7 @@ VisTa never presents an estimate as a Google search volume, a ranking, a backlin
 A store of structured observations of websites, pages, content, entities, links, metadata, crawl dates and changes:
 
 - **Browser index (now):** IndexedDB on the user's device, so repeat runs can be compared and history kept without a server.
-- **Server index (after migration):** `database/index.sql`. Public-web observations go into a shared, deduplicated index keyed by URL and content hash. Tenant-private data (Search Console, GA4, CRM, notes) stays in organisation-scoped tables under row-level security.
+- **Server index (after migration):** `database/index.sql`. Public-web observations go into a shared, deduplicated index keyed by URL and content hash. Tenant-private data (Search Console, GA4, CRM, notes) stays in organisation-scoped tables under row-level security. Only publicly indexable pages (2xx, no `noindex`, no query string) are written to the shared index, and schedules accept only URLs without query strings or fragments.
 - **What is stored:** derived observations only, never full copies of third-party pages. That covers status, title, meta description, headings, word count, links, schema types, a content fingerprint and short excerpts used as evidence. Personal data is not collected beyond business contact details that a site publishes. Retention: observations expire after 13 months unless a tenant pins an investigation.
 
 **Common Crawl (selective).** VisTa supplements its own index with [Common Crawl](https://commoncrawl.org/), an open web archive, under its [Terms of Use](https://commoncrawl.org/terms-of-use):
@@ -128,5 +128,5 @@ This gate replaces the live DataForSEO gate. On production, for **LabMedExpert, 
 
 ## Owner actions (no purchases)
 
-- **Apply the migrations** `database/index.sql` and `database/spider.sql` in the Supabase SQL editor (preview first). Then set `VISTA_SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET` (32 or more characters) in Vercel to enable the server index, persistent queues and scheduled recrawling.
+- **Apply the migrations** in the order and with the checks in [database-migrations.md](database-migrations.md): `index.sql`, `spider.sql`, `connections.sql`, `receipts.sql`, then `verify-new-migrations.sql`. Then set `VISTA_SPIDER_ENABLED=1` (with `VISTA_SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET`, already set) and run the worker smoke test to enable the server index, persistent queues and scheduled recrawling.
 - **For R1 and beyond:** create the free Google Cloud OAuth client and the HubSpot developer app described in the provider setup contracts.

@@ -3,7 +3,7 @@
 This is the setup VisTa needs from the owner for each activation provider, delivered before any credentials are requested (Issue #35). **Redirect URIs are listed only for flows VisTa has implemented.** A provider whose callback is not yet built says so; no callback path is guessed. All providers below have free developer access. Advertising spend, paid plans and publication always require the owner's explicit approval. Confirm names and steps on each official page, because consoles change.
 
 Common prerequisites for every OAuth provider:
-1. Apply `database/foundation.sql` (already in use), `database/connections.sql` and `database/receipts.sql` in Supabase, preview first.
+1. Apply `database/connections.sql` and `database/receipts.sql` in Supabase in the order given in [database-migrations.md](database-migrations.md), then run `database/verify-new-migrations.sql` (every row `ok = true`). `database/foundation.sql` is already applied. All four new migrations were validated on isolated PostgreSQL 16 (Issue #46).
 2. In Vercel, set `VISTA_SUPABASE_SERVICE_ROLE_KEY`.
 3. In Vercel, set `VISTA_TOKEN_ENCRYPTION_KEY`, a 32-byte key generated with `openssl rand -base64 32` and stored only in Vercel.
 4. Set `VISTA_PUBLIC_ORIGIN` only for a non-production origin; the default is `https://vista.ambidexters.com`.
@@ -25,7 +25,7 @@ Refresh tokens are sealed with AES-256-GCM, bound to the organisation and provid
 | Test accounts | While the consent screen is in **Testing**, add each Google account as a test user. Google expires refresh tokens issued in Testing after 7 days, so publish (and complete verification for the sensitive scopes) before relying on long-lived connections |
 | Expected cost | None. The APIs are free within Google's quotas |
 | Smoke test | 1. Sign in to VisTa as an organisation owner. 2. Studio → *Search & analytics* → **Connect Google**. 3. Approve. VisTa returns with `connection=connected`. 4. Choose a property; VisTa lists the last 28 days of queries and pages labelled *Measured* (source: Google Search Console API). 5. **Disconnect**: the response reports `revokedAtGoogle: true` |
-| Also built | URL Inspection (read-only, at most 200 a day per organisation); daily average-position trends for chosen queries with VisTa Pulse anomalies; sitemap listing; sitemap submission with the optional write scope, an explicit approval for each submission and an action receipt (`database/receipts.sql`) |
+| Also built | URL Inspection (read-only, at most 200 a day per organisation); daily average-position trends for chosen queries with VisTa Pulse anomalies; sitemap listing; sitemap submission with the optional write scope, an explicit approval for each submission (an approval ID generated at confirmation) and an action receipt (`database/receipts.sql`) written by the server only after Google answers and confirmed by reading the sitemap back; repeating a confirmation returns the same receipt (`replayed: true`) without resubmitting |
 | Not yet built | GA4 tenant reports and stored Search Console history beyond Google's own retention (R1 continues) |
 
 ## Planned providers (callbacks not yet implemented)
