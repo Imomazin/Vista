@@ -468,3 +468,8 @@ a.rec-value{text-decoration:none}a.rec-value:hover{text-decoration:underline}
 .social-card footer{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.social-when{display:flex;gap:8px;align-items:center;color:var(--iv-sub)}
 /* Impact Intelligence grades (mandate §8) */
 .impact-outperformed strong{color:var(--iv-emerald)}.impact-underperformed strong{color:var(--iv-warn)}.impact-in-line strong,.impact-insufficient strong{color:var(--iv-sub)}
+/* Getting started (mandate P4) */
+.onboarding-steps{list-style:none;margin:0 0 8px;padding:0;display:flex;flex-direction:column;gap:8px}
+.onboarding-steps li{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:start;padding:8px 10px;border:1px solid var(--iv-line);border-radius:12px}
+.onboarding-steps li>span:first-child{font-weight:700;text-align:center}.onboarding-steps li div{display:flex;flex-direction:column;gap:2px;min-width:0}.onboarding-steps small{color:var(--iv-sub)}
+.onboarding-done>span:first-child{color:var(--iv-emerald)}.onboarding-waiting{opacity:.75}.onboarding-collapsed{margin-bottom:10px}
