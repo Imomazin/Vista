@@ -2,7 +2,7 @@
  * Usage metering and entitlements (mandate P4, database/usage.sql). Metered operations are recorded by
  * the server after they run; limits are enforced only where the owner has set one, on the
  * organisation's entitlement row or as a deployment default (VISTA_DEFAULT_MONTHLY_LIMITS, JSON).
- * VisTa never invents commercial limits, and metering never blocks work when the ledger is unavailable.
+ * VisTa never invents commercial limits. Strict mode refuses metered work when the ledger is unavailable.
  */
 import { CloudError, provider } from "./cloud";
 import { serviceKey } from "./intel/spider";
@@ -58,10 +58,13 @@ export async function usageState(organisationId: string, call: Call = provider, 
     return { plan: ent?.[0]?.plan || "trial", limits: effectiveLimits(ent?.[0] ? parseLimits(ent[0].limits) : null), used };
   } catch { return null; }
 }
-/** Refuse an operation that would exceed a limit the owner set. Unlimited when no limit is set or the ledger is unavailable. */
+/** Refuse an operation over the owner's limit. In strict mode an unavailable ledger fails closed. */
 export async function assertAllowance(organisationId: string, kind: UsageKind, units = 1, call: Call = provider) {
   const state = await usageState(organisationId, call);
-  if (!state) return null;
+  if (!state) {
+    if (process.env.VISTA_REQUIRE_USAGE_LEDGER === "1") throw new CloudError("Usage protection is temporarily unavailable; no provider action was started.", 503);
+    return null;
+  }
   const a = allowance(state.limits, state.used, kind, units);
   if (!a.allowed) throw new CloudError("This organisation has used its monthly allowance for " + usageLabels[kind].label.toLowerCase() + " (" + a.used + " of " + a.limit + " " + usageLabels[kind].unit + "). It resets on the first of next month; the owner can change the plan.", 429);
   return a;
