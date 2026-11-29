@@ -44,10 +44,11 @@ export async function POST(request: Request) {
         provider("/rest/v1/vista_interventions?select=" + columns + "&organisation_id=eq." + org + project + "&order=priority.desc,created_at.asc&limit=300", {}, session),
         provider("/rest/v1/vista_measurements?select=id,intervention_id,source,metric,baseline,window_start,window_end,outcome,status,receipt_id,measured_at&organisation_id=eq." + org + "&limit=300", {}, session),
         provider("/rest/v1/vista_intervention_events?select=intervention_id,at,actor,kind,detail&organisation_id=eq." + org + "&order=at.desc&limit=300", {}, session),
-        provider("/rest/v1/vista_connections?select=provider,property&organisation_id=eq." + org, {}, session),
+        provider("/rest/v1/vista_connections?select=provider,property,scopes&organisation_id=eq." + org, {}, session),
       ]);
-      const conns = (wordpress || []) as { provider: string; property: string | null }[];
-      return NextResponse.json({ interventions: interventions || [], measurements: measurements || [], events: events || [], connections: { wordpress: conns.some(c => c.provider === "wordpress"), searchConsole: conns.find(c => c.provider === "google")?.property || null }, canManage: manage }, { headers });
+      const conns = (wordpress || []) as { provider: string; property: string | null; scopes: string[] | null }[];
+      const google = conns.find(c => c.provider === "google");
+      return NextResponse.json({ interventions: interventions || [], measurements: measurements || [], events: events || [], connections: { wordpress: conns.some(c => c.provider === "wordpress"), searchConsole: google?.property || null, googleWrite: Boolean(google?.scopes?.includes("https://www.googleapis.com/auth/webmasters")), hubspot: conns.some(c => c.provider === "hubspot") }, canManage: manage }, { headers });
     }
     if (!manage) throw new CloudError("Only owners and editors can plan interventions.", 403);
     if (body.action === "create") {

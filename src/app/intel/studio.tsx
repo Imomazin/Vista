@@ -210,7 +210,7 @@ export default function Studio({ data, tab, onTab, goMeasurements }: { data: Wor
         {tab === 'monitoring' && <PulseMonitor history={history} current={inv} scheduling={Boolean(capabilities?.spider)} organisationId={session.authenticated ? session.organisationId : null}/>}
         {tab === 'decisions' && <DecisionsPanel inv={inv} analysis={analysis} onChange={persist}/>}
         {tab === 'crm' && <RevenueCrm organisationId={session.authenticated ? session.organisationId : null}/>}
-        {tab === 'activation' && <ActivationStudio organisationId={session.authenticated ? session.organisationId : null} projectId={inv.projectId} investigationId={inv.id} findings={analysis.findings} valuePerClick={inv.settings?.valuePerClick ?? null} currency={inv.settings?.currency || 'GBP'}/>}
+        {tab === 'activation' && <ActivationStudio organisationId={session.authenticated ? session.organisationId : null} projectId={inv.projectId} investigationId={inv.id} findings={analysis.findings} valuePerClick={inv.settings?.valuePerClick ?? null} currency={inv.settings?.currency || 'GBP'} objective={inv.brief.objectives?.[0]}/>}
         {tab === 'executive' && <ExecutiveStudio inv={inv} analysis={analysis} projectName={project?.name || inv.brief.brand}/>}
       </> : inv && !inv.pages.length && !running ? <p className="empty-copy">This investigation has no page evidence yet. Resume or retry it above, or start a new investigation.</p> : null}
     {!hasProjects && <CreateClient/>}
