@@ -80,6 +80,17 @@ A configured credential is not proof of provider access: only a passing smoke te
 | Environment variables | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` (Vercel, sensitive) |
 | Smoke test | The GitHub smoke test in [provider-setup.md](provider-setup.md): install, preview, open a pull request (the default branch is unchanged), merge in GitHub, then check status (merged, checks, production deployment verified) |
 
+## Google Ads and Meta (Campaign Studio, paused only)
+
+| Item | Value |
+|---|---|
+| Status | Campaign Studio drafting, validation, previews and paused exports are implemented. The paused-only Google Ads and Meta adapters are implemented and fixture-tested. **Not active:** no account connection is built, and nothing can be created in an ad account yet |
+| What VisTa will never do | Enable a campaign, ad group, ad set or ad; raise a budget; change live targeting; create political or issue advertising. Launching and spend happen in the ad platform after the owner's specific authorisation |
+| Google Ads, when the connection is built | A developer token from a Google Ads manager account (`GOOGLE_ADS_DEVELOPER_TOKEN`; a test-account token works only with test accounts), the `https://www.googleapis.com/auth/adwords` scope on the existing Google OAuth client, the client account ID. API version `GOOGLE_ADS_API_VERSION` (default `v26`) |
+| Meta, when the connection is built | A Meta business app with `ads_management` (App Review and business verification), the ad account and the Facebook Page. API version `META_GRAPH_API_VERSION` (default `v26.0`) |
+| Spend cap | `VISTA_ADS_MAX_DAILY_BUDGET` (default 100 in the account currency): drafts above it are refused. Campaigns are still created paused |
+| Smoke test (later) | A Google Ads **test account** and a Meta sandbox or test ad account only: dry run (validate-only), create paused, read back, undo while paused. No real customer account until spend and launch are authorised in writing |
+
 ## Other configured services (existing)
 
 | Service | Environment variables | Notes |
@@ -91,4 +102,4 @@ A configured credential is not proof of provider access: only a passing smoke te
 
 ## Not requested yet (not implemented)
 
-Google Ads, Meta, LinkedIn, Microsoft Advertising, TikTok, YouTube publishing (R3–R4), and Stripe (R5). Their setup contracts are in [provider-setup.md](provider-setup.md). Callback URIs will be listed here once each callback is built. No credentials should be created for them before then.
+LinkedIn, Microsoft Advertising, TikTok, YouTube publishing (R3–R4), and Stripe (R5), plus the Google Ads and Meta account connections above. Their setup contracts are in [provider-setup.md](provider-setup.md). Callback URIs will be listed here once each callback is built. No credentials should be created for them before then.

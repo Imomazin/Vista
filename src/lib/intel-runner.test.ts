@@ -79,6 +79,33 @@ test("cancellation saves state and resuming continues without refetching complet
   assert.ok(resumed.job.elapsedMs >= partial.job.elapsedMs);
 });
 
+test("cancelling while a response body is still arriving cancels cleanly instead of failing the stage", async () => {
+  const service = fakeService();
+  const controller = new AbortController();
+  let pageCalls = 0;
+  // The second page batch's headers arrive, then the member cancels before the body has been read.
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== "/api/intel/pages" || ++pageCalls < 2) return service.fetcher(input, init);
+    const stream = new ReadableStream({ start(c) { init?.signal?.addEventListener("abort", () => c.error(new DOMException("The operation was aborted.", "AbortError"))); setTimeout(() => controller.abort(), 5); } });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const partial = await runInvestigation(fresh(), { signal: controller.signal, fetcher, save: async () => {}, onUpdate: () => {} });
+  assert.equal(partial.job.status, "cancelled", JSON.stringify(partial.job.stages.find(s => s.id === "crawl")));
+  assert.notEqual(partial.job.stages.find(s => s.id === "crawl")?.status, "failed");
+  const resumed = await runInvestigation(partial, { signal: new AbortController().signal, fetcher: service.fetcher, save: async () => {}, onUpdate: () => {} });
+  assert.equal(resumed.pages.length, 8, "the cancelled investigation resumes");
+});
+
+test("an unreadable success response is an explained error, never empty data", async () => {
+  const service = fakeService();
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => String(input) === "/api/intel/pages" ? new Response("<html>proxy page</html>", { status: 200 }) : service.fetcher(input, init)) as typeof fetch;
+  const result = await runInvestigation(fresh(), { signal: new AbortController().signal, fetcher, save: async () => {}, onUpdate: () => {} });
+  const crawl = result.job.stages.find(s => s.id === "crawl")!;
+  assert.equal(crawl.status, "failed");
+  assert.match(JSON.stringify(result.job), /unreadable response/);
+  assert.doesNotMatch(JSON.stringify(result.job), /not iterable/);
+});
+
 test("connected client mode retrieves authorised first-party data and uses it in findings and the index", async () => {
   const service = fakeService();
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {

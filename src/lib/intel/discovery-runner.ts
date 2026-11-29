@@ -60,9 +60,13 @@ export async function runDiscovery(input: DiscoveryRun, options: DiscoveryOption
     let response: Response;
     try { response = await fetcher(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: options.signal }); }
     catch (error) { if (options.signal.aborted) throw new Cancelled("Discovery cancelled."); throw new HttpError("The VisTa service could not be reached: " + (error as Error).message, 0); }
-    const data = await response.json().catch(() => ({})) as T & { error?: string; retryAfter?: number };
+    // A cancel can land after the headers but before the body: that is a cancellation, not empty data.
+    let readable = true;
+    const data = await response.json().catch(() => { readable = false; return {}; }) as T & { error?: string; retryAfter?: number };
+    check();
     if (response.status === 429 && attempt === 0 && /^\/api\/intel\/(discover|pages|verify)$/.test(path)) { await wait(Math.min(30, Number(data.retryAfter) || 10) * 1000); return post<T>(path, body, 1); }
     if (!response.ok) throw new HttpError(data.error || "Request failed (HTTP " + response.status + ").", response.status);
+    if (!readable) throw new HttpError("The VisTa service returned an unreadable response (HTTP " + response.status + "). Resume to retry.", response.status);
     return data;
   };
   const stage = (id: string) => run.stages.find(s => s.id === id)!;

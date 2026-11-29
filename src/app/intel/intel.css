@@ -444,3 +444,15 @@ a.rec-value{text-decoration:none}a.rec-value:hover{text-decoration:underline}
 .activation-instructions{white-space:pre-wrap;word-break:break-word;font:inherit;font-size:calc(11px + 2pt);line-height:1.6;margin:8px 0 0}
 .activation-exec{border-left:2px solid color-mix(in srgb,var(--iv-violet) 55%,transparent);padding:4px 0 4px 12px;margin:10px 0}
 .activation-class{flex:none;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:7px;font-size:calc(11px + 2pt);font-weight:700;color:var(--mint);border:1px solid color-mix(in srgb,var(--mint) 45%,transparent);margin-right:10px}
+/* Campaign Studio (mandate §6) */
+.campaign-dependencies{margin:0 0 12px;padding:12px 14px;border:1px dashed var(--iv-line);border-radius:14px}
+.campaign-editor{display:flex;flex-direction:column;gap:12px;margin-top:6px}
+.campaign-editor textarea{width:100%;font:inherit;resize:vertical;min-height:64px}
+.campaign-counts{display:flex;flex-wrap:wrap;gap:6px;color:var(--iv-sub)}.campaign-editor small.over{color:var(--iv-warn);font-weight:600}
+.campaign-paths{display:flex;gap:6px}.campaign-paths input{flex:1 1 0;min-width:0}
+.campaign-checks{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}.campaign-checks .error{color:var(--iv-warn)}.campaign-checks .warn{color:var(--iv-sub)}
+.ad-preview{max-width:560px;padding:14px 16px;border:1px solid var(--iv-line);border-radius:14px;background:rgba(127,127,127,.04);display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+.ad-preview.google strong{color:var(--iv-emerald);font-weight:600;font-size:calc(14px + 2pt)}.ad-preview p{margin:0;line-height:1.5}.ad-preview em{color:var(--iv-sub);font-size:calc(10px + 2pt)}
+.ad-preview .ad-card{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;padding:10px 12px;border-top:1px solid var(--iv-line)}
+.ad-preview .ad-card small{grid-column:1/-1;color:var(--iv-sub)}.ad-preview .ad-card span{padding:5px 10px;border:1px solid var(--iv-line);border-radius:8px}
+.campaign-request pre{max-height:280px;overflow:auto;font-size:calc(10px + 2pt);padding:10px;border:1px solid var(--iv-line);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}

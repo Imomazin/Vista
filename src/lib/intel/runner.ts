@@ -70,7 +70,10 @@ export async function runInvestigation(input: Investigation, options: RunOptions
       let response: Response;
       try { response = await fetcher(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: options.signal, credentials: "same-origin" }); }
       catch (error) { if (options.signal.aborted) throw new Cancelled(); if (attempt === 2) throw new Error("The VisTa service could not be reached. Check your connection and resume."); await wait(1500 * (attempt + 1), options.signal); continue; }
-      const data = await response.json().catch(() => ({})) as T & { error?: string; retryAfter?: number };
+      // A cancel can land after the headers but before the body: that is a cancellation, not empty data.
+      let readable = true;
+      const data = await response.json().catch(() => { readable = false; return {}; }) as T & { error?: string; retryAfter?: number };
+      checkAbort();
       if (response.status === 429) {
         const seconds = Math.min(90, Number(response.headers.get("Retry-After")) || data.retryAfter || 30);
         if (attempt === 2) throw new Paused(data.error || "Processing limit reached.");
@@ -80,6 +83,7 @@ export async function runInvestigation(input: Investigation, options: RunOptions
         continue;
       }
       if (!response.ok) throw new Error(data.error || "Request failed (HTTP " + response.status + ").");
+      if (!readable) throw new Error("The VisTa service returned an unreadable response (HTTP " + response.status + "). Resume to retry; completed work is saved.");
       return data;
     }
     throw new Error("Request failed after retries.");
