@@ -23,7 +23,8 @@ Validation uses isolated PostgreSQL only, with no paid resources.
 | 9 | `database/connections-analytics.sql` | Applied and verified (29 Nov 2026) | 7 |
 | 10 | `database/search-history.sql` | **Not applied** | 1 |
 | 11 | `database/advisories.sql` (Supabase advisor follow-up, see [security-advisories.md](security-advisories.md)) | **Not applied** | 7, 9, 10 |
-| check | `database/verify-new-migrations.sql` | Read-only, 14 checks. On production today, 12 are true. The search-history and advisor rows read false (not an error) until 10 and 11 are applied; then 14/14 | 5–11 |
+| 12 | `database/attempts.sql` (durable execution attempts: the action outbox) | **Not applied** | 8, 11 |
+| check | `database/verify-new-migrations.sql` | Read-only, 15 checks. On production today, 12 are true. The rows for 10–12 read false (not an error) until those are applied; then 15/15 | 5–12 |
 
 Each migration runs in one transaction (`begin … commit`). It either applies completely or not at all. Each one creates only new objects, so it changes nothing that already exists.
 
@@ -78,12 +79,13 @@ The suite builds two throwaway databases:
 - **strict:** no default privileges, so only the migrations' explicit grants count;
 - **supabase:** Supabase's default privileges, which grant everything to `anon`, `authenticated` and `service_role`, so the migrations' revocations must close them.
 
-Both databases get `database/test/supabase-shim.sql`, which provides the Supabase roles, `auth.users` and `auth.uid()` from the request JWT claims. Then all eleven migrations are applied in the order above. The same checks run against both:
+Both databases get `database/test/supabase-shim.sql`, which provides the Supabase roles, `auth.users` and `auth.uid()` from the request JWT claims. Then all twelve migrations are applied in the order above. The same checks run against both:
 
 | Check | Result on PostgreSQL 16.15 (29 Nov 2026) |
 |---|---|
 | All ten migrations apply in order; RLS on every new table | Pass (both modes) |
-| `verify-new-migrations.sql` reports all 14 checks as passed | Pass |
+| `verify-new-migrations.sql` reports all 15 checks as passed | Pass |
+| Durable attempts (`attempts.sql`). Approvals are bound to an owner or editor, the proposal hash, the target and a 15-minute expiry. Viewers, other organisations and expired approvals are refused, and so are secrets in the request. A repeated approval returns the same attempt; a reused one with a different hash or target is refused. Finishing creates the receipt atomically, exactly once, even hours after approval during reconciliation. Ten inconclusive checks close an attempt as unverified. Browser roles cannot begin, finish or alter attempts. End to end: when the receipt write fails after the provider acted, the attempt stays open, a repeat does not execute again, and reconciliation receipts it | Pass (both modes) |
 | Advisor follow-up (`advisories.sql`). Every function signed-in users can call was tried by anonymous callers, viewers, editors of another organisation and non-members; all got `42501`, or a no-op for job cancellation. Property selection runs with the caller's rights and can update only the two property columns. Only three documented definer functions stay callable. The workspace-history trigger still records after its `EXECUTE` grant was revoked | Pass (both modes) |
 | Previous claim design fails with SQLSTATE 0A000 | Reproduced |
 | One job per host, highest priority first, crawl delay (including a 600-second delay), one lease in flight per host, batch clamped to 1–10 | Pass |
@@ -111,8 +113,8 @@ It is not PostgREST itself, so the Supabase API path is confirmed by the product
 Steps 2 and 3 are done for migrations 5–9: they were applied on 29 November 2026 and verified 12/12. Do not run them again. Until step 6, nothing turns on scheduled monitoring.
 
 1. **Optional preview.** Supabase branching is a paid feature and is not used. The isolated validation above replaces it.
-2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. `search-history.sql` and then `advisories.sql` remain.
-3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql` and `advisories.sql`, all 14 rows must show `ok = true`.
+2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. `search-history.sql`, `advisories.sql` and `attempts.sql` remain, in that order.
+3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql`, `advisories.sql` and `attempts.sql`, all 15 rows must show `ok = true`.
 4. **Check the service role key.** Confirm that `VISTA_SUPABASE_SERVICE_ROLE_KEY` is set in Vercel (Production). `CRON_SECRET` and `VISTA_TOKEN_ENCRYPTION_KEY` are already set.
 5. **Connection smoke test.** This needs the Google OAuth client. Follow the R1 smoke test in [provider-setup.md](provider-setup.md): connect, choose a property, then disconnect. A sitemap submission must return a receipt with an approval ID, and submitting the same confirmation again must return `replayed: true`.
 6. **Worker smoke test.** This turns scheduled monitoring on:
@@ -133,6 +135,8 @@ The new migrations only add objects. Before any data matters, run this to undo t
 
 ```sql
 begin;
+drop function if exists public.vista_begin_attempt(uuid, uuid, uuid, timestamptz, text, text, text, text, jsonb, integer), public.vista_finish_attempt(uuid, text, text, boolean, text, boolean), public.vista_note_reconcile(uuid, text);
+drop table if exists public.vista_action_attempts;
 drop function if exists public.vista_search_movers(uuid, text, integer, integer, integer), public.vista_search_series(uuid, text, text[], date), public.vista_search_history_retention();
 drop table if exists public.vista_search_history_sync, public.vista_search_history;
 drop function if exists public.vista_select_analytics_property(uuid, text);

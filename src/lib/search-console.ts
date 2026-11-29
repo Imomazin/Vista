@@ -67,31 +67,43 @@ export async function listSitemaps(g: GoogleCall, property: string): Promise<Sit
   return (d.sitemap || []).map(s => ({ path: s.path, lastSubmitted: s.lastSubmitted || null, lastDownloaded: s.lastDownloaded || null, isPending: Boolean(s.isPending), warnings: Number(s.warnings || 0), errors: Number(s.errors || 0) }));
 }
 
-export type Receipt = { organisationId: string; approvalId: string; provider: "google"; action: "search-console.sitemap.submit"; target: string; request: { property: string; sitemap: string }; outcome: "succeeded" | "failed"; detail: string; approvedBy: string; approvedAt: string; reversible: boolean; undo: string };
+export type SitemapProposal = { provider: "google"; action: "search-console.sitemap.submit"; target: string; request: { property: string; sitemap: string } };
+export type ProviderOutcome = { outcome: "succeeded" | "failed" | "unverified"; detail: string; reversible: boolean; undo: string };
+const sitemapResource = (property: string, sitemap: string) => "https://www.googleapis.com/webmasters/v3/sites/" + encodeURIComponent(property) + "/sitemaps/" + encodeURIComponent(sitemap);
+export const sitemapUndo = "Remove the sitemap from the property (Search Console sitemaps.delete).";
+
 /**
- * Submit a sitemap after explicit approval. Refuses without the write scope, without approval, or for a
- * sitemap outside the property. The outcome is Google's answer: success only after Google accepts the
- * submission, confirmed by reading the sitemap back. Every attempt that reaches Google is recorded as an
- * action receipt (by the server, under the approval's ID); the request holds no tokens or contact details.
+ * The proposal for submitting a sitemap: refused without approval, without the write scope, or for a
+ * sitemap outside the property. The request holds only the property and the sitemap address.
  */
-export async function submitSitemap(input: { g: GoogleCall; organisationId: string; approvalId: string; property: string; sitemap: string; scopes: string[]; approved: boolean; approvedBy: string; approvedAt: string; record: (r: Receipt) => Promise<void> }): Promise<Receipt> {
+export function sitemapProposal(input: { property: string; sitemap: string; scopes: string[]; approved: boolean }): SitemapProposal {
   if (!input.approved) throw new CloudError("Submitting a sitemap changes your Search Console property: approve the submission first.", 400);
   if (!input.scopes.includes(writeScope)) throw new CloudError("Sitemap submission needs write access. Reconnect Google with “Allow sitemap submission”.", 403);
   if (!inProperty(input.property, input.sitemap) || !/\.xml(\.gz)?(\?.*)?$|sitemap/i.test(input.sitemap)) throw new CloudError("The sitemap must be an XML sitemap URL within the selected property.", 400);
-  const receipt: Receipt = { organisationId: input.organisationId, approvalId: input.approvalId, provider: "google", action: "search-console.sitemap.submit", target: input.sitemap, request: { property: input.property, sitemap: input.sitemap }, outcome: "succeeded", detail: "Google accepted the submission.", approvedBy: input.approvedBy, approvedAt: input.approvedAt, reversible: true, undo: "Remove the sitemap from the property (Search Console sitemaps.delete)." };
-  const resource = "https://www.googleapis.com/webmasters/v3/sites/" + encodeURIComponent(input.property) + "/sitemaps/" + encodeURIComponent(input.sitemap);
+  return { provider: "google", action: "search-console.sitemap.submit", target: input.sitemap, request: { property: input.property, sitemap: input.sitemap } };
+}
+
+/** Whether Google lists the sitemap for the property ("absent" only on Google's 404). */
+export async function sitemapStatus(g: GoogleCall, property: string, sitemap: string): Promise<{ listed: boolean; lastSubmitted: string | null }> {
   try {
-    await input.g(resource, { method: "PUT" });
+    const d = await g(sitemapResource(property, sitemap)) as { path?: string; lastSubmitted?: string } | null;
+    return { listed: d?.path === sitemap, lastSubmitted: d?.lastSubmitted || null };
   } catch (e) {
-    receipt.outcome = "failed"; receipt.detail = (e as Error).message.slice(0, 300);
-    await input.record(receipt);
+    if (/HTTP 404|not found/i.test((e as Error).message)) return { listed: false, lastSubmitted: null };
     throw e;
   }
-  // Verify: Google lists the sitemap for the property after accepting it.
+}
+
+/**
+ * Submit the approved sitemap and verify it. Success only when Google accepts it and then lists it;
+ * accepted but not listed is reported as unverified, never as success. Provider errors are thrown.
+ */
+export async function performSitemapSubmission(g: GoogleCall, proposal: SitemapProposal): Promise<ProviderOutcome> {
+  const { property, sitemap } = proposal.request;
+  await g(sitemapResource(property, sitemap), { method: "PUT" });
   try {
-    const listed = await input.g(resource) as { path?: string; lastSubmitted?: string } | null;
-    receipt.detail = listed?.path === input.sitemap ? "Google accepted the submission and lists the sitemap" + (listed.lastSubmitted ? " (last submitted " + listed.lastSubmitted + ")" : "") + "." : "Google accepted the submission; the follow-up read did not list the sitemap yet.";
-  } catch { receipt.detail = "Google accepted the submission; the follow-up read was not available."; }
-  await input.record(receipt);
-  return receipt;
+    const s = await sitemapStatus(g, property, sitemap);
+    if (s.listed) return { outcome: "succeeded", detail: "Google accepted the submission and lists the sitemap" + (s.lastSubmitted ? " (last submitted " + s.lastSubmitted + ")" : "") + ".", reversible: true, undo: sitemapUndo };
+    return { outcome: "unverified", detail: "Google accepted the submission, but the follow-up read did not list the sitemap.", reversible: false, undo: sitemapUndo };
+  } catch { return { outcome: "unverified", detail: "Google accepted the submission; the follow-up read was not available.", reversible: false, undo: sitemapUndo }; }
 }

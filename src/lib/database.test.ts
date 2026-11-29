@@ -20,14 +20,16 @@ import { accessToken, storeConnection } from "./connections-store";
 import { analysePage } from "./intel/page";
 import { runSpider } from "./intel/spider";
 import { findReceipt, recordReceipt } from "./receipts";
-import type { GoogleCall, Receipt } from "./search-console";
+import type { GoogleCall } from "./search-console";
+import type { ActionReceipt as Receipt } from "./receipts";
 import { searchMovers, storedTrends, syncSearchHistory } from "./search-history";
+import { executeApproved, proposalHash, reconcileAttempts, type Proposal } from "./attempts";
 
 const adminUrl = process.env.VISTA_TEST_DATABASE_URL || "";
 const skip = adminUrl ? false : "set VISTA_TEST_DATABASE_URL (scripts/validate-database.sh starts an isolated PostgreSQL)";
 /** Production order: the four already applied, then the four new migrations. */
 export const existingMigrations = ["foundation.sql", "jobs.sql", "ai-exposure.sql", "google-reports.sql"];
-export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql"];
+export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql"];
 const sqlFile = (name: string) => readFile(new URL("../../database/" + name, import.meta.url), "utf8");
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -125,7 +127,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
   const reset = () => pool.query("delete from vista_spider_queue; delete from vista_spider_hosts; delete from vista_spider_schedules;");
   const hostsReady = () => pool.query("update vista_spider_hosts set last_fetch = now() - interval '1 hour'");
   try {
-    await t.test("all eleven migrations apply in production order; every new table has row-level security", async () => {
+    await t.test("all twelve migrations apply in production order; every new table has row-level security", async () => {
       const r = await pool.query("select c.relname, c.relrowsecurity from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname = any($1) order by 1", [["vista_index_pages", "vista_index_observations", "vista_index_watches", "vista_spider_queue", "vista_spider_hosts", "vista_spider_schedules", "vista_connections", "vista_action_receipts"]]);
       assert.equal(r.rows.length, 8);
       assert.ok(r.rows.every(x => x.relrowsecurity), "RLS enabled on " + r.rows.filter(x => !x.relrowsecurity).map(x => x.relname));
@@ -133,7 +135,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
 
     await t.test("the read-only post-application check (database/verify-new-migrations.sql) reports every check as passed", async () => {
       const rows = (await pool.query(await sqlFile("verify-new-migrations.sql"))).rows as { check_name: string; ok: boolean }[];
-      assert.equal(rows.length, 14);
+      assert.equal(rows.length, 15);
       assert.deepEqual(rows.filter(r => !r.ok).map(r => r.check_name), []);
     });
 
@@ -414,6 +416,66 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
         assert.equal((await as(pool, user(ids.editorB), "select * from vista_search_history_sync")).rows.length, 0);
         assert.equal((await as(pool, user(ids.viewerA), "select synced_through::text as d from vista_search_history_sync")).rows[0].d, "2026-11-26");
         assert.equal(typeof (await as(pool, service, "select vista_search_history_retention() as n")).rows[0].n, "number");
+      } finally { process.env = env; }
+    });
+
+    await t.test("attempts: approvals bound to member, proposal, target and expiry; receipts created atomically; never lost when the receipt write fails", async () => {
+      const proposal: Proposal = { provider: "wordpress", action: "wordpress.page.title", target: "https://a.example/about/", request: { site: "https://a.example", kind: "page", id: 7, field: "title", before: "About", after: "About A" } };
+      const hash = proposalHash(proposal);
+      const begin = (o: { approver?: string; approval?: string; approved?: string; hash?: string; target?: string } = {}) => as(pool, service, "select * from vista_begin_attempt($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        [ids.orgA, o.approver ?? ids.editorA, o.approval ?? randomUUID(), o.approved ?? new Date().toISOString(), o.hash ?? hash, proposal.provider, proposal.action, o.target ?? proposal.target, JSON.stringify(proposal.request)]).then(r => r.rows[0] as { attempt_id: string; attempt_status: string; receipt: string | null; created: boolean });
+      await rejects(begin({ approver: ids.viewerA }), "42501", "a viewer cannot approve");
+      await rejects(begin({ approver: ids.editorB }), "42501", "another organisation cannot approve");
+      await rejects(begin({ approved: new Date(Date.now() - 20 * 60_000).toISOString() }), "22023", "an expired approval is refused");
+      await rejects(as(pool, service, "select * from vista_begin_attempt($1, $2, gen_random_uuid(), now(), $3, 'wordpress', 'wordpress.page.title', 't', $4)", [ids.orgA, ids.editorA, "f".repeat(64), JSON.stringify({ token: "x" })]), "23514", "no secrets in the request");
+      const approval = randomUUID();
+      const first = await begin({ approval });
+      assert.deepEqual([first.attempt_status, first.created, first.receipt], ["executing", true, null]);
+      const again = await begin({ approval });
+      assert.deepEqual([again.attempt_id, again.created], [first.attempt_id, false], "the same approval returns the same attempt and must not execute again");
+      await rejects(begin({ approval, hash: "e".repeat(64) }), "23505", "an approval cannot be reused for a different proposal");
+      await rejects(begin({ approval, target: "https://a.example/other/" }), "23505", "or a different target");
+      for (const who of [anon, user(ids.ownerA)]) {
+        await rejects(as(pool, who, "select * from vista_begin_attempt($1, $2, gen_random_uuid(), now(), $3, 'wordpress', 'x.y.z', 't', '{}')", [ids.orgA, ids.ownerA, hash]), "42501", who.role + ": begin");
+        await rejects(as(pool, who, "select vista_finish_attempt($1, 'succeeded', 'forged', true, 'x')", [first.attempt_id]), "42501", who.role + ": finish");
+        await rejects(as(pool, who, "select vista_note_reconcile($1, 'x')", [first.attempt_id]), "42501", who.role + ": note");
+        await rejects(as(pool, who, "update vista_action_attempts set status = 'succeeded'"), "42501", who.role + ": direct update");
+      }
+      // The approval window has long passed when reconciliation finishes: still allowed, and the receipt keeps the original approval.
+      await pool.query("update vista_action_attempts set approved_at = now() - interval '3 hours', expires_at = now() - interval '165 minutes' where id = $1", [first.attempt_id]);
+      const rid = (await as(pool, service, "select vista_finish_attempt($1, 'succeeded', 'WordPress holds the new title. Contact owner@a.example', true, 'Revert from this receipt', true) as id", [first.attempt_id])).rows[0].id as string;
+      const receipt = (await pool.query("select outcome, approved_by, approval_id, detail, reversible, request->>'after' as after from vista_action_receipts where id = $1", [rid])).rows[0];
+      assert.deepEqual(receipt, { outcome: "succeeded", approved_by: ids.editorA, approval_id: approval, detail: "Reconciled from the provider's state: WordPress holds the new title. Contact [email redacted]", reversible: true, after: "About A" });
+      assert.deepEqual((await pool.query("select status, receipt_id from vista_action_attempts where id = $1", [first.attempt_id])).rows[0], { status: "succeeded", receipt_id: rid });
+      await rejects(as(pool, service, "select vista_finish_attempt($1, 'failed', 'x', false, 'x')", [first.attempt_id]), "55000", "an attempt finishes once");
+      const replayed = await begin({ approval });
+      assert.deepEqual([replayed.attempt_status, replayed.receipt, replayed.created], ["succeeded", rid, false], "a later replay returns the receipt");
+      // Ten inconclusive checks close the attempt as unverified, never retried blindly.
+      const stuck = await begin();
+      for (let i = 0; i < 9; i += 1) assert.equal((await as(pool, service, "select vista_note_reconcile($1, 'WordPress timed out') as s", [stuck.attempt_id])).rows[0].s, "executing");
+      assert.equal((await as(pool, service, "select vista_note_reconcile($1, 'WordPress timed out') as s", [stuck.attempt_id])).rows[0].s, "unverified");
+      assert.equal((await pool.query("select r.outcome from vista_action_attempts a join vista_action_receipts r on r.id = a.receipt_id where a.id = $1", [stuck.attempt_id])).rows[0].outcome, "unverified");
+      assert.equal((await as(pool, user(ids.viewerA), "select count(*)::int as n from vista_action_attempts")).rows[0].n >= 2, true, "members read their organisation's attempts");
+      assert.equal((await as(pool, user(ids.editorB), "select count(*)::int as n from vista_action_attempts")).rows[0].n, 0, "other organisations read none");
+      // End to end through the server code: the receipt write fails after the provider acted; reconciliation completes it.
+      const env = { ...process.env };
+      process.env.VISTA_SUPABASE_SERVICE_ROLE_KEY = "service-token";
+      try {
+        const base = restAdapter(pool, { "service-token": service });
+        let failFinish = true;
+        const flaky = (async (path: string, init?: RequestInit, token?: string) => { if (failFinish && path.endsWith("vista_finish_attempt")) throw new Error("storage unavailable"); return base(path, init, token); }) as typeof base;
+        let providerCalls = 0;
+        const outcome = { outcome: "succeeded" as const, detail: "WordPress now holds the new title (read back).", reversible: true, undo: "Revert from this receipt." };
+        const lostApproval = randomUUID();
+        const run = await executeApproved({ organisationId: ids.orgA, approvalId: lostApproval, approvedBy: ids.ownerA, approvedAt: new Date().toISOString(), proposal, expectedHash: hash }, async () => { providerCalls += 1; return outcome; }, flaky);
+        assert.equal(run.state, "pending");
+        failFinish = false;
+        const repeat = await executeApproved({ organisationId: ids.orgA, approvalId: lostApproval, approvedBy: ids.ownerA, approvedAt: new Date().toISOString(), proposal }, async () => { providerCalls += 1; return outcome; }, flaky);
+        assert.equal(repeat.state, "pending", "a repeated request does not execute while the attempt is open");
+        assert.equal(providerCalls, 1);
+        const rec = await reconcileAttempts({ wordpress: async () => outcome }, { call: base, minutes: 0, organisationId: ids.orgA });
+        assert.equal(rec.finished, 1);
+        assert.equal((await pool.query("select r.outcome from vista_action_attempts a join vista_action_receipts r on r.id = a.receipt_id where a.approval_id = $1", [lostApproval])).rows[0].outcome, "succeeded", "the executed change is receipted, not lost");
       } finally { process.env = env; }
     });
 

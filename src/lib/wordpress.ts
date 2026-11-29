@@ -144,6 +144,12 @@ export async function applyChange(c: WpCredentials, target: Pick<WpTarget, "kind
   return { before, after: value, verified: currentOf(after, target.field) === value, link: now.link || now.source_url || "" };
 }
 
+/** The field's current value on a known item (for reconciliation after an interrupted change). */
+export async function currentValue(c: WpCredentials, kind: WpKind, id: number, field: ChangeField, t: WpTransport = pinnedTransport): Promise<string | null> {
+  if (!(kind in collection) || !Number.isInteger(id) || id <= 0) throw new CloudError("This item cannot be checked.", 400);
+  return currentOf(await wp(c, t, "GET", "/wp/v2/" + collection[kind] + "/" + id + "?context=edit") as WpObject, field);
+}
+
 /** Revoke the Application Password in use (WordPress 5.6+ introspection), so disconnecting also cuts access at the site. */
 export async function revokeWordPress(c: WpCredentials, t: WpTransport = pinnedTransport): Promise<boolean> {
   try {

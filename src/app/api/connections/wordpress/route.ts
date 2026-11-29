@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { authenticated, CloudError, membership, organisationId, provider, readJson, requireSameOrigin } from "@/lib/cloud";
 import { credentialAad, seal, sealingKey } from "@/lib/connections";
 import { storeConnection, wordpressCredentials, connectionsConfigured } from "@/lib/connections-store";
-import { approvalId, findReceipt, receiptById, recordReceipt, type ActionReceipt } from "@/lib/receipts";
+import { executeApproved, proposalHash, reconcileAttempts, type Proposal } from "@/lib/attempts";
+import { reconcilers } from "@/lib/reconcile";
+import { approvalId, receiptById } from "@/lib/receipts";
 import { applyChange, changeValue, fieldLabels, receiptAction, resolveTarget, revokeWordPress, verifyWordPress, wordpressSite, type ChangeField, type WpKind } from "@/lib/wordpress";
 
 export const runtime = "nodejs";
@@ -35,6 +37,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ connection: rows?.[0] || null }, { headers });
     }
     if (body.action === "receipts") {
+      // Interrupted changes are completed from WordPress's actual state before receipts are shown.
+      await reconcileAttempts(reconcilers(), { organisationId: org }).catch(() => undefined);
       const rows = await provider("/rest/v1/vista_action_receipts?select=id,action,target,request,outcome,detail,approved_by,approved_at,executed_at,reversible,undo&organisation_id=eq." + org + "&provider=eq.wordpress&order=executed_at.desc&limit=30", {}, session);
       return NextResponse.json({ receipts: rows || [] }, { headers });
     }
@@ -53,49 +57,41 @@ export async function POST(request: Request) {
       return NextResponse.json({ disconnected: true, revokedAtWordPress: revoked }, { headers });
     }
     const { credentials } = await wordpressCredentials(key, org);
+    const proposalFor = (kind: WpKind, id: number, f: ChangeField, link: string, before: string, after: string, revertOf: string | null): Proposal =>
+      ({ provider: "wordpress", action: revertOf ? "wordpress.revert" : receiptAction(kind, f), target: link, request: { site: credentials.site, kind, id, field: f, before, after, ...(revertOf ? { revertOf } : {}) } });
     if (body.action === "preview") {
       const f = field(body.field), value = changeValue(f, body.value);
       const target = await resolveTarget(credentials, String(body.url || "").slice(0, 2048), f);
-      return NextResponse.json({ target: { kind: target.kind, id: target.id, link: target.link, field: f, label: fieldLabels[f] }, before: target.current, after: value, unchanged: target.current === value }, { headers });
+      return NextResponse.json({ target: { kind: target.kind, id: target.id, link: target.link, field: f, label: fieldLabels[f] }, before: target.current, after: value, unchanged: target.current === value,
+        proposalHash: proposalHash(proposalFor(target.kind, target.id, f, target.link, target.current, value, null)) }, { headers });
     }
     if (body.action !== "apply" && body.action !== "revert") throw new CloudError("Choose a supported action.", 400);
     if (body.approve !== true) throw new CloudError("Changing the website needs your approval.", 400);
     const approval = approvalId(body.approvalId);
-    const prior = await findReceipt(org, approval);
-    if (prior) {
-      if (prior.approved_by !== user.id) throw new CloudError("This approval was already used. Confirm again.", 409);
-      return NextResponse.json({ receipt: { ...prior, approvedAt: prior.approved_at }, replayed: true }, { headers });
-    }
-    let kind: WpKind, id: number, f: ChangeField, value: string, expected: string, link: string, revertOf: string | null = null;
+    let proposal: Proposal, expectedHash: string | undefined;
     if (body.action === "apply") {
-      f = field(body.field); value = changeValue(f, body.value);
-      if (typeof body.expected !== "string") throw new CloudError("Preview the change before approving it.", 400);
+      const f = field(body.field), value = changeValue(f, body.value);
+      if (typeof body.expected !== "string" || typeof body.proposalHash !== "string") throw new CloudError("Preview the change before approving it.", 400);
       const target = await resolveTarget(credentials, String(body.url || "").slice(0, 2048), f);
-      kind = target.kind; id = target.id; link = target.link; expected = body.expected;
+      proposal = proposalFor(target.kind, target.id, f, target.link, body.expected, value, null); expectedHash = body.proposalHash;
     } else {
       const original = await receiptById(org, String(body.receiptId || ""));
       const req = original?.request as { kind?: WpKind; id?: number; field?: ChangeField; before?: string; after?: string } | undefined;
       if (!original || original.provider !== "wordpress" || original.outcome !== "succeeded" || !original.reversible || !req?.kind || !req.id || !req.field || typeof req.before !== "string" || typeof req.after !== "string") throw new CloudError("This receipt cannot be reverted.", 400);
-      kind = req.kind; id = req.id; f = field(req.field); value = req.before; expected = req.after; link = original.target; revertOf = original.id;
+      proposal = proposalFor(req.kind, req.id, field(req.field), original.target, req.after, req.before, original.id);
     }
-    const approvedAt = new Date().toISOString();
-    const receipt: ActionReceipt = { organisationId: org, approvalId: approval, provider: "wordpress", action: revertOf ? "wordpress.revert" : receiptAction(kind, f), target: link, request: { site: credentials.site, kind, id, field: f, before: expected, after: value, ...(revertOf ? { revertOf } : {}) }, outcome: "succeeded", detail: "", approvedBy: user.id, approvedAt, reversible: true, undo: revertOf ? "Apply the original change again from its receipt." : "Revert from this receipt: VisTa restores the previous " + fieldLabels[f].toLowerCase() + " if it has not changed since." };
-    try {
-      const result = await applyChange(credentials, { kind, id, field: f }, value, expected);
-      receipt.detail = result.verified ? "WordPress now holds the new " + fieldLabels[f].toLowerCase() + " (read back)." : "WordPress accepted the change, but reading it back returned a different value.";
-      if (!result.verified) receipt.reversible = false;
-    } catch (e) {
-      // Nothing changed when the value no longer matched the preview; other failures are receipted.
-      if (e instanceof CloudError && e.status === 409) throw e;
-      receipt.outcome = "failed"; receipt.reversible = false; receipt.detail = (e instanceof Error ? e.message : "The change failed.").slice(0, 300);
-      await recordReceipt(receipt).catch(() => undefined);
-      throw e;
-    }
-    try { await recordReceipt(receipt); }
-    catch (e) {
-      console.warn(JSON.stringify({ event: "vista.receipt.unrecorded", organisationId: org, approvalId: approval, action: receipt.action, error: e instanceof Error ? e.message.slice(0, 120) : "unknown" }));
-      throw new CloudError("The website was changed, but the action receipt could not be recorded. Do not repeat the change; the owner has been alerted in the logs.", 502); }
-    return NextResponse.json({ receipt }, { headers });
+    const req = proposal.request as { kind: WpKind; id: number; field: ChangeField; before: string; after: string; revertOf?: string };
+    const label = fieldLabels[req.field].toLowerCase();
+    // Recorded as an attempt before WordPress is called; the verified outcome becomes the receipt.
+    const run = await executeApproved({ organisationId: org, approvalId: approval, approvedBy: user.id, approvedAt: new Date().toISOString(), proposal, expectedHash }, async () => {
+      const result = await applyChange(credentials, { kind: req.kind, id: req.id, field: req.field }, req.after, req.before);
+      return result.verified
+        ? { outcome: "succeeded" as const, detail: "WordPress now holds the new " + label + " (read back).", reversible: true, undo: req.revertOf ? "Apply the original change again from its receipt." : "Revert from this receipt: VisTa restores the previous " + label + " if it has not changed since." }
+        : { outcome: "unverified" as const, detail: "WordPress accepted the change, but reading it back returned a different value.", reversible: false, undo: "Check the item in WordPress." };
+    });
+    if (run.state === "pending") return NextResponse.json({ pending: true, attemptId: run.attemptId, message: "The change was sent to WordPress; VisTa is completing the receipt from the site's state. Do not repeat it." }, { status: 202, headers });
+    const receipt = await receiptById(org, run.receiptId);
+    return NextResponse.json({ receipt, replayed: run.state === "replayed" }, { headers });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message.slice(0, 220) : "WordPress request failed." }, { status: e instanceof CloudError ? e.status : 502, headers });
   }

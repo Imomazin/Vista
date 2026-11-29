@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 type Field = 'title' | 'excerpt' | 'alt_text';
-type Preview = { target: { kind: string; id: number; link: string; field: Field; label: string }; before: string; after: string; unchanged: boolean };
+type Preview = { target: { kind: string; id: number; link: string; field: Field; label: string }; before: string; after: string; unchanged: boolean; proposalHash: string };
 type Receipt = { id: string; action: string; target: string; request: { field?: string; before?: string; after?: string; revertOf?: string }; outcome: string; detail: string | null; executed_at: string; reversible: boolean };
 export type WpPage = { url: string; title: string; missingAlt: number };
 const labels: Record<Field, string> = { title: 'Title', excerpt: 'Excerpt', alt_text: 'Image alternative text' };
@@ -32,7 +32,7 @@ export default function WordPressChanges({ organisationId, canManage, pages }: {
   if (connection === undefined) return null;
   const apply = async (body: Record<string, unknown>, confirmText: string) => {
     if (!window.confirm(confirmText)) return;
-    try { const d = await post({ ...body, approve: true, approvalId: crypto.randomUUID() }); setMessage((d.replayed ? 'Already applied. ' : '') + 'Action receipt: ' + d.receipt.action + ' · ' + d.receipt.outcome + ' · ' + d.receipt.detail); setPreview(null); await load(); }
+    try { const d = await post({ ...body, approve: true, approvalId: crypto.randomUUID() }); setMessage(d.pending ? d.message : (d.replayed ? 'Already applied. ' : '') + 'Action receipt: ' + d.receipt.action + ' · ' + d.receipt.outcome + ' · ' + d.receipt.detail); setPreview(null); await load(); }
     catch (e) { setMessage((e as Error).message); await load(); }
   };
   return <section className="studio-section" aria-label="Website changes (WordPress)"><div className="discovery-head"><h3>Website changes (WordPress)</h3><p className="section-note">Edits to your own WordPress site through its REST API: each change is previewed, approved by you, read back to verify, and recorded with the previous value so it can be reverted.</p></div>
@@ -54,7 +54,7 @@ export default function WordPressChanges({ organisationId, canManage, pages }: {
           <input value={change.value} onChange={e => { setChange({ ...change, value: e.target.value }); setPreview(null); }} placeholder={'New ' + labels[change.field].toLowerCase()} aria-label="New value" maxLength={change.field === 'excerpt' ? 600 : change.field === 'alt_text' ? 250 : 200}/>
           <button className="ghost-button" disabled={!change.url.trim() || !change.value.trim()}>Preview</button></form>
         {preview && <div className="index-compare"><a href={preview.target.link} target="_blank" rel="noopener noreferrer nofollow" className="rec-value">{preview.target.link}</a><small><strong>Preview</strong> · {preview.target.kind} {preview.target.id} · {preview.target.label}</small><ul><li><strong>Now</strong><span>{preview.before || '(empty)'}</span><span aria-hidden="true">→</span><span>{preview.after}</span></li></ul>
-          {preview.unchanged ? <p className="rec-note">WordPress already holds this value.</p> : <button className="ghost-button" onClick={() => apply({ action: 'apply', url: preview.target.link, field: preview.target.field, value: preview.after, expected: preview.before }, 'Change the ' + preview.target.label.toLowerCase() + ' of ' + preview.target.link + ' to “' + preview.after + '”? This edits your live website and is recorded as an action receipt.')}>Approve and apply</button>}</div>}
+          {preview.unchanged ? <p className="rec-note">WordPress already holds this value.</p> : <button className="ghost-button" onClick={() => apply({ action: 'apply', url: preview.target.link, field: preview.target.field, value: preview.after, expected: preview.before, proposalHash: preview.proposalHash }, 'Change the ' + preview.target.label.toLowerCase() + ' of ' + preview.target.link + ' to “' + preview.after + '”? This edits your live website and is recorded as an action receipt.')}>Approve and apply</button>}</div>}
       </>}
       {receipts.length > 0 && <><h4 className="index-h">Action receipts</h4><div className="table-scroll"><table className="studio-table"><thead><tr><th scope="col">Change</th><th scope="col">Before → after</th><th scope="col">Outcome</th><th scope="col">When</th><th scope="col"><span className="sr-only">Revert</span></th></tr></thead><tbody>{receipts.map(r => <tr key={r.id}><th scope="row">{r.action.replace('wordpress.', '')} · <a href={r.target} target="_blank" rel="noopener noreferrer nofollow">{path(r.target)}</a></th><td>{(r.request.before || '(empty)') + ' → ' + (r.request.after || '(empty)')}</td><td><small>{r.outcome}{r.detail ? ' · ' + r.detail : ''}</small></td><td>{r.executed_at.slice(0, 16).replace('T', ' ')}</td><td>{canManage && r.outcome === 'succeeded' && r.reversible && r.action !== 'wordpress.revert' && !receipts.some(x => x.request.revertOf === r.id) && <button className="link-button" onClick={() => apply({ action: 'revert', receiptId: r.id }, 'Restore “' + (r.request.before || '') + '” on ' + r.target + '? This edits your live website and is recorded as an action receipt.')}>Revert</button>}</td></tr>)}</tbody></table></div></>}
     </>}

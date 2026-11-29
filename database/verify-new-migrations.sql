@@ -1,6 +1,6 @@
 -- Read-only check after applying index.sql, spider.sql, connections.sql, receipts.sql (Issue #46) and
--- connections-analytics.sql, search-history.sql and advisories.sql. 14 checks: the search-history and
--- advisories rows read false (not an error) until those migrations are applied.
+-- connections-analytics.sql, search-history.sql, advisories.sql and attempts.sql. 15 checks: the rows
+-- for migrations not yet applied read false (not an error).
 -- Run it in the Supabase SQL editor: every row must show ok = true. It reads only the catalogue and
 -- changes nothing. The same script runs in src/lib/database.test.ts against both validation databases.
 with checks(check_name, ok) as (values
@@ -56,6 +56,15 @@ with checks(check_name, ok) as (values
     and not (select prosecdef from pg_proc where oid = 'public.vista_select_property(uuid,text,text)'::regprocedure)
     and coalesce((select not prosecdef from pg_proc where oid = to_regprocedure('public.vista_select_analytics_property(uuid,text)')), false)
     and not has_column_privilege('authenticated', 'public.vista_connections', 'secret', 'update')
-    and not has_function_privilege('authenticated', 'public.vista_capture_revision()', 'execute') and not has_function_privilege('anon', 'public.vista_capture_revision()', 'execute'))
+    and not has_function_privilege('authenticated', 'public.vista_capture_revision()', 'execute') and not has_function_privilege('anon', 'public.vista_capture_revision()', 'execute')),
+ ('durable attempts (attempts.sql): server-only begin and finish, unique per approval, members read their own',
+  case when to_regclass('public.vista_action_attempts') is null or to_regprocedure('public.vista_begin_attempt(uuid,uuid,uuid,timestamptz,text,text,text,text,jsonb,integer)') is null
+    or to_regprocedure('public.vista_finish_attempt(uuid,text,text,boolean,text,boolean)') is null then false
+  else (select relrowsecurity from pg_class where oid = 'public.vista_action_attempts'::regclass)
+    and has_function_privilege('service_role', to_regprocedure('public.vista_begin_attempt(uuid,uuid,uuid,timestamptz,text,text,text,text,jsonb,integer)'), 'execute')
+    and not has_function_privilege('authenticated', to_regprocedure('public.vista_begin_attempt(uuid,uuid,uuid,timestamptz,text,text,text,text,jsonb,integer)'), 'execute')
+    and not has_function_privilege('authenticated', to_regprocedure('public.vista_finish_attempt(uuid,text,text,boolean,text,boolean)'), 'execute')
+    and not has_table_privilege('authenticated', 'public.vista_action_attempts', 'insert,update,delete') and not has_table_privilege('anon', 'public.vista_action_attempts', 'select')
+    and exists(select 1 from pg_constraint where conrelid = 'public.vista_action_attempts'::regclass and contype = 'u' and pg_get_constraintdef(oid) = 'UNIQUE (organisation_id, approval_id)') end)
 )
 select check_name, coalesce(ok, false) as ok from checks;
