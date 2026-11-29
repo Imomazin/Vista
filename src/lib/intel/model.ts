@@ -152,6 +152,8 @@ export type InvestigationSettings = {
   decisions?: { id: string; at: string; interventionId: string; decision: "approved" | "deferred" | "rejected"; note: string }[];
   /** Campaign Studio drafts (mandate §6); never sent anywhere without an approved, paused-only submission. */
   campaigns?: import("../campaigns").CampaignDraft[];
+  /** Social Studio posts (mandate §7, organic); VisTa does not publish them. */
+  social?: import("../social").SocialPost[];
 };
 
 export type StageStatus = "pending" | "active" | "complete" | "partial" | "failed" | "skipped";
