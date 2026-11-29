@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Signal } from '@/lib/intel/pulse';
 import { Spark } from './studio-pulse';
+import KeywordDashboard from './studio-keywords';
 
 type Status = { available: { google: boolean }; connections: { provider: string; account: string | null; property: string | null; connected_at: string }[] };
 type Row = { key: string; clicks: number; impressions: number; ctr: number; position: number };
@@ -51,6 +52,7 @@ export default function GoogleConnection({ organisationId, canManage }: { organi
         {google.property && <button className="ghost-button" onClick={loadStored}>Stored rank tracking</button>}
         {google.property && canManage && <button className="link-button" onClick={syncHistory}>Store Search Console history</button>}
         {canManage && <button className="link-button" onClick={async () => { try { const d = await post('/api/connections/google/revoke', {}); setMessage(d.revokedAtGoogle ? 'Disconnected and revoked at Google.' : 'Disconnected.'); setReport(null); load(); } catch (e) { setMessage((e as Error).message); } }}>Disconnect</button>}</div>}
+    {google?.property && <KeywordDashboard key={google.property} organisationId={organisationId}/>}
     {properties && <ul className="graph-list">{properties.map(p => <li key={p.property}><button className="link-button" onClick={async () => { try { setReport(await post('/api/connections/google/gsc', { property: p.property })); setProperties(null); load(); } catch (e) { setMessage((e as Error).message); } }}>{p.property}</button><small>{p.permission}</small></li>)}</ul>}
     {report && <><p className="lex-coverage"><strong>Measured</strong> · {report.source} · {report.property} · {report.period.startDate} to {report.period.endDate}. {report.note}</p>
       <div className="table-scroll"><table className="studio-table"><thead><tr><th scope="col">Query</th><th scope="col">Clicks</th><th scope="col">Impressions</th><th scope="col">CTR</th><th scope="col">Average position</th></tr></thead><tbody>{report.queries.slice(0, 25).map(r => <tr key={r.key}><th scope="row">{r.key}</th><td>{r.clicks}</td><td>{r.impressions}</td><td>{(r.ctr * 100).toFixed(1)}%</td><td>{r.position}</td></tr>)}</tbody></table></div>
