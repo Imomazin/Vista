@@ -6,6 +6,7 @@
  * never blindly repeated. The approval is bound to the member, the proposal hash, the target and an
  * expiry, with the approval ID as idempotency key.
  */
+import { assertAllowance, recordUsage } from "./usage";
 import { createHash } from "node:crypto";
 import { CloudError, provider } from "./cloud";
 import { serviceKey } from "./intel/spider";
@@ -59,6 +60,9 @@ export async function executeApproved<T extends { outcome: Outcome; detail: stri
     if (a.attempt_status === "executing" || !a.receipt) return { state: "pending", attemptId: a.attempt_id };
     return { state: "replayed", receiptId: a.receipt, status: a.attempt_status };
   }
+  // Monthly allowance (only where the owner set a limit): refused before the provider is called, recorded as failed.
+  try { await assertAllowance(input.organisationId, "provider.write", 1, call); }
+  catch (e) { await finishAttempt(a.attempt_id, "failed", (e as Error).message.slice(0, 300) + " Nothing was changed.", false, "Nothing to undo.", { call }).catch(() => undefined); throw e; }
   let result: T;
   try { result = await execute(); }
   catch (e) {
@@ -67,6 +71,8 @@ export async function executeApproved<T extends { outcome: Outcome; detail: stri
     await finishAttempt(a.attempt_id, "failed", message, false, "Nothing to undo.", { call }).catch(() => undefined);
     throw e;
   }
+  // A change that happened (verified or not) is metered; metering never fails the action.
+  if (result.outcome !== "failed") await recordUsage(input.organisationId, "provider.write", 1, { provider: input.proposal.provider, action: input.proposal.action }, call);
   try { return { state: "finished", receiptId: await finishAttempt(a.attempt_id, result.outcome, result.detail, result.reversible, result.undo, { call }), result }; }
   catch (e) {
     console.warn(JSON.stringify({ event: "vista.attempt.unfinished", attemptId: a.attempt_id, organisationId: input.organisationId, error: e instanceof Error ? e.message.slice(0, 120) : "unknown" }));

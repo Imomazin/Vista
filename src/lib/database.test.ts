@@ -32,7 +32,7 @@ const adminUrl = process.env.VISTA_TEST_DATABASE_URL || "";
 const skip = adminUrl ? false : "set VISTA_TEST_DATABASE_URL (scripts/validate-database.sh starts an isolated PostgreSQL)";
 /** Production order: the four already applied, then the four new migrations. */
 export const existingMigrations = ["foundation.sql", "jobs.sql", "ai-exposure.sql", "google-reports.sql"];
-export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql", "interventions.sql"];
+export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql", "interventions.sql", "usage.sql"];
 const sqlFile = (name: string) => readFile(new URL("../../database/" + name, import.meta.url), "utf8");
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -135,7 +135,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
   const reset = () => pool.query("delete from vista_spider_queue; delete from vista_spider_hosts; delete from vista_spider_schedules;");
   const hostsReady = () => pool.query("update vista_spider_hosts set last_fetch = now() - interval '1 hour'");
   try {
-    await t.test("all thirteen migrations apply in production order; every new table has row-level security", async () => {
+    await t.test("all fourteen migrations apply in production order; every new table has row-level security", async () => {
       const r = await pool.query("select c.relname, c.relrowsecurity from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname = any($1) order by 1", [["vista_index_pages", "vista_index_observations", "vista_index_watches", "vista_spider_queue", "vista_spider_hosts", "vista_spider_schedules", "vista_connections", "vista_action_receipts"]]);
       assert.equal(r.rows.length, 8);
       assert.ok(r.rows.every(x => x.relrowsecurity), "RLS enabled on " + r.rows.filter(x => !x.relrowsecurity).map(x => x.relname));
@@ -143,7 +143,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
 
     await t.test("the read-only post-application check (database/verify-new-migrations.sql) reports every check as passed", async () => {
       const rows = (await pool.query(await sqlFile("verify-new-migrations.sql"))).rows as { check_name: string; ok: boolean }[];
-      assert.equal(rows.length, 16);
+      assert.equal(rows.length, 17);
       assert.deepEqual(rows.filter(r => !r.ok).map(r => r.check_name), []);
     });
 
@@ -489,6 +489,37 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
         const rec = await reconcileAttempts({ wordpress: async () => outcome }, { call: base, minutes: 0, organisationId: ids.orgA });
         assert.equal(rec.finished, 1);
         assert.equal((await pool.query("select r.outcome from vista_action_attempts a join vista_action_receipts r on r.id = a.receipt_id where a.approval_id = $1", [lostApproval])).rows[0].outcome, "succeeded", "the executed change is receipted, not lost");
+      } finally { process.env = env; }
+    });
+
+    await t.test("usage ledger: written only by the server, read by members of the organisation, limits set only by the service role", async () => {
+      await rejects(as(pool, user(ids.editorA), "select vista_record_usage($1, 'ai.sampling', 1, '{}')", [ids.orgA]), "42501", "a member cannot record usage");
+      await rejects(as(pool, user(ids.ownerA), "insert into vista_usage_events(organisation_id, kind, units) values ($1, 'ai.sampling', 1)", [ids.orgA]), "42501", "or insert it directly");
+      await rejects(as(pool, user(ids.ownerA), "insert into vista_entitlements(organisation_id, plan, limits) values ($1, 'enterprise', '{}')", [ids.orgA]), "42501", "or grant its organisation a plan");
+      await rejects(as(pool, anon, "select vista_usage_month($1)", [ids.orgA]), "42501", "anonymous callers read nothing");
+      await as(pool, service, "select vista_record_usage($1, 'ai.sampling', 3, '{\"model\": \"m\"}')", [ids.orgA]);
+      await as(pool, service, "select vista_record_usage($1, 'provider.write', 1, '{}')", [ids.orgB]);
+      await rejects(as(pool, service, "select vista_record_usage($1, 'ai.sampling', 1, '{\"email\": \"x\"}')", [ids.orgA]), "23514", "no personal data in the detail");
+      await rejects(as(pool, service, "select vista_record_usage($1, 'made.up', 1, '{}')", [ids.orgA]), "23514", "unknown kinds are refused");
+      await rejects(as(pool, service, "update vista_usage_events set units = 1"), "42501", "even the service role cannot rewrite the ledger");
+      const month = (await as(pool, user(ids.viewerA), "select kind, units::int as units from vista_usage_month($1) order by kind", [ids.orgA])).rows as { kind: string; units: number }[];
+      assert.equal(month.find(r => r.kind === "ai.sampling")?.units, 3);
+      assert.ok((month.find(r => r.kind === "provider.write")?.units || 0) >= 1, "approved changes made by the earlier server paths (executeApproved) were metered");
+      assert.deepEqual((await as(pool, user(ids.editorB), "select kind, units::int as units from vista_usage_month($1)", [ids.orgA])).rows, [], "another organisation's usage is invisible");
+      assert.equal((await as(pool, user(ids.editorB), "select count(*)::int as n from vista_usage_events where organisation_id = $1", [ids.orgA])).rows[0].n, 0);
+      assert.ok((await as(pool, user(ids.editorB), "select count(*)::int as n from vista_usage_events")).rows[0].n >= 1, "members still read their own organisation's usage");
+      await as(pool, service, "insert into vista_entitlements(organisation_id, plan, limits) values ($1, 'starter', '{\"ai.sampling\": 3}')", [ids.orgA]);
+      assert.deepEqual((await as(pool, user(ids.viewerA), "select plan, limits from vista_entitlements")).rows, [{ plan: "starter", limits: { "ai.sampling": 3 } }]);
+      // The server's view (usage.ts through the PostgREST-equivalent adapter): the owner's limit is reached.
+      const env = { ...process.env };
+      process.env.VISTA_SUPABASE_SERVICE_ROLE_KEY = "service-token";
+      try {
+        const { usageState, assertAllowance } = await import("./usage");
+        const call = restAdapter(pool, { "service-token": service });
+        const state = await usageState(ids.orgA, call);
+        assert.deepEqual([state?.plan, state?.limits, state?.used["ai.sampling"]], ["starter", { "ai.sampling": 3 }, 3]);
+        await assert.rejects(assertAllowance(ids.orgA, "ai.sampling", 1, call), /3 of 3 answers/);
+        assert.equal((await assertAllowance(ids.orgB, "ai.sampling", 1, call))?.limited, false, "no limit set: metered, not limited");
       } finally { process.env = env; }
     });
 

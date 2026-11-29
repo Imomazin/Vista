@@ -25,7 +25,8 @@ Validation uses isolated PostgreSQL only, with no paid resources.
 | 11 | `database/advisories.sql` (Supabase advisor follow-up, see [security-advisories.md](security-advisories.md)) | **Not applied** | 7, 9, 10 |
 | 12 | `database/attempts.sql` (durable execution attempts: the action outbox) | **Not applied** | 8, 11 |
 | 13 | `database/interventions.sql` (Activation Studio: interventions, history, measurements) | **Not applied** | 8, 12 |
-| check | `database/verify-new-migrations.sql` | Read-only, 16 checks. On production today, 12 are true. The rows for 10–13 read false (not an error) until those are applied; then 16/16 | 5–13 |
+| 14 | `database/usage.sql` (usage ledger and owner-set entitlements) | **Not applied** | 1 |
+| check | `database/verify-new-migrations.sql` | Read-only, 17 checks. On production today, 12 are true. The rows for 10–14 read false (not an error) until those are applied; then 17/17 | 5–14 |
 
 Each migration runs in one transaction (`begin … commit`). It either applies completely or not at all. Each one creates only new objects, so it changes nothing that already exists.
 
@@ -39,6 +40,7 @@ Each migration runs in one transaction (`begin … commit`). It either applies c
 | 2 | `advisories.sql` | 7, 9, 10 | Explicit deny on the host table; invoker property selection; trigger function revoke | Privileged-function matrix: anon, viewers, other organisations and non-members are refused; only three documented definer functions remain callable |
 | 3 | `attempts.sql` | 8 (receipts), 11 | Durable execution attempts; the `unverified` receipt outcome | Server-only begin and finish; approval bound to member, hash, target and expiry; idempotent; no secrets or contact details in requests |
 | 4 | `interventions.sql` | 8, 12 | Intervention register, append-only history, measurements | Lifecycle enforced in the database; only the server records executed or measured; evidence and targets immutable; tenant isolation |
+| 5 | `usage.sql` | 1 (organisations) | Usage events and entitlements; server-only writer, month summary, 25-month retention | Members read their own organisation only; browsers cannot record usage, insert events or set a plan; even the service role cannot rewrite events; personal data and unknown kinds refused; metering of approved changes and allowance enforcement validated through the server path |
 
 ```
 foundation(1) ─┬─ connections(7) ─┬─ connections-analytics(9) ─┐
@@ -135,8 +137,8 @@ It is not PostgREST itself, so the Supabase API path is confirmed by the product
 Steps 2 and 3 are done for migrations 5–9: they were applied on 29 November 2026 and verified 12/12. Do not run them again. Until step 6, nothing turns on scheduled monitoring.
 
 1. **Optional preview.** Supabase branching is a paid feature and is not used. The isolated validation above replaces it.
-2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. `search-history.sql`, `advisories.sql`, `attempts.sql` and `interventions.sql` remain, in that order.
-3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql`, `advisories.sql`, `attempts.sql` and `interventions.sql`, all 16 rows must show `ok = true`.
+2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. `search-history.sql`, `advisories.sql`, `attempts.sql`, `interventions.sql` and `usage.sql` remain, in that order.
+3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql`, `advisories.sql`, `attempts.sql`, `interventions.sql` and `usage.sql`, all 17 rows must show `ok = true`.
 4. **Check the service role key.** Confirm that `VISTA_SUPABASE_SERVICE_ROLE_KEY` is set in Vercel (Production). `CRON_SECRET` and `VISTA_TOKEN_ENCRYPTION_KEY` are already set.
 5. **Connection smoke test.** This needs the Google OAuth client. Follow the R1 smoke test in [provider-setup.md](provider-setup.md): connect, choose a property, then disconnect. A sitemap submission must return a receipt with an approval ID, and submitting the same confirmation again must return `replayed: true`.
 6. **Worker smoke test.** This turns scheduled monitoring on:
@@ -157,6 +159,8 @@ The new migrations only add objects. Before any data matters, run this to undo t
 
 ```sql
 begin;
+drop function if exists public.vista_record_usage(uuid, text, integer, jsonb), public.vista_usage_month(uuid), public.vista_usage_retention();
+drop table if exists public.vista_usage_events, public.vista_entitlements;
 drop table if exists public.vista_measurements, public.vista_intervention_events, public.vista_interventions;
 drop function if exists public.vista_intervention_guard(), public.vista_intervention_created(), public.vista_append_event(uuid, uuid, uuid, text, jsonb);
 drop function if exists public.vista_begin_attempt(uuid, uuid, uuid, timestamptz, text, text, text, text, jsonb, integer), public.vista_finish_attempt(uuid, text, text, boolean, text, boolean), public.vista_note_reconcile(uuid, text);
