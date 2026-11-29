@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inProperty, inspectUrl, listSitemaps, positionTrends, submitSitemap, writeScope, type GoogleCall, type Receipt } from "./search-console";
+import { inProperty, inspectUrl, listSitemaps, performSitemapSubmission, positionTrends, sitemapProposal, sitemapStatus, writeScope, type GoogleCall } from "./search-console";
 import { beginGoogleAuth, googleOAuthConfig } from "./connections";
 import { randomBytes } from "node:crypto";
 
@@ -44,27 +44,26 @@ test("Search Console: position trends filter the chosen queries and flag a sudde
   await assert.rejects(positionTrends(g, "p", [" "]), /at least one query/);
 });
 
-test("Search Console: sitemap submission needs approval, the write scope and an in-property URL; receipts always recorded", async () => {
-  const receipts: Receipt[] = [];
+test("Search Console: sitemap submission needs approval, the write scope and an in-property URL; the outcome is verified by reading back", async () => {
+  const base = { property: "sc-domain:labmedexpert.com", sitemap: "https://labmedexpert.com/sitemap.xml", scopes: [writeScope], approved: true };
+  assert.throws(() => sitemapProposal({ ...base, approved: false }), /approve the submission/);
+  assert.throws(() => sitemapProposal({ ...base, scopes: ["https://www.googleapis.com/auth/webmasters.readonly"] }), /needs write access/);
+  assert.throws(() => sitemapProposal({ ...base, sitemap: "https://evil.example/sitemap.xml" }), /within the selected property/);
+  const proposal = sitemapProposal(base);
+  assert.deepEqual(proposal, { provider: "google", action: "search-console.sitemap.submit", target: base.sitemap, request: { property: base.property, sitemap: base.sitemap } }, "the request holds no tokens or contact details");
   const calls: { url: string; method?: string }[] = [];
-  const ok: GoogleCall = async (url, init) => { calls.push({ url, method: init?.method }); return init?.method === "PUT" ? null : { path: "https://labmedexpert.com/sitemap.xml", lastSubmitted: "2026-11-28T10:00:01Z" }; };
-  const base = { g: ok, organisationId: "org-1", approvalId: "5f1d7a52-3c11-4c2f-9d55-1a2b3c4d5e6f", property: "sc-domain:labmedexpert.com", sitemap: "https://labmedexpert.com/sitemap.xml", scopes: [writeScope], approved: true, approvedBy: "user-1", approvedAt: "2026-11-28T10:00:00Z", record: async (r: Receipt) => { receipts.push(r); } };
-  await assert.rejects(submitSitemap({ ...base, approved: false }), /approve the submission/);
-  await assert.rejects(submitSitemap({ ...base, scopes: ["https://www.googleapis.com/auth/webmasters.readonly"] }), /needs write access/);
-  await assert.rejects(submitSitemap({ ...base, sitemap: "https://evil.example/sitemap.xml" }), /within the selected property/);
-  assert.equal(calls.length, 0, "nothing reaches Google without approval, scope and a valid target");
-  const r = await submitSitemap(base);
+  const ok: GoogleCall = async (url, init) => { calls.push({ url, method: init?.method }); return init?.method === "PUT" ? null : { path: base.sitemap, lastSubmitted: "2026-11-28T10:00:01Z" }; };
+  const r = await performSitemapSubmission(ok, proposal);
   assert.equal(calls[0].method, "PUT");
   assert.equal(calls[0].url, "https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Alabmedexpert.com/sitemaps/https%3A%2F%2Flabmedexpert.com%2Fsitemap.xml");
-  assert.equal(r.outcome, "succeeded");
   assert.equal(calls[1].method, undefined, "the outcome is verified by reading the sitemap back");
+  assert.deepEqual([r.outcome, r.reversible], ["succeeded", true]);
   assert.match(r.detail, /lists the sitemap \(last submitted 2026-11-28T10:00:01Z\)/);
-  assert.deepEqual(Object.keys(r.request).sort(), ["property", "sitemap"], "the receipt request holds no tokens or contact details");
-  assert.equal(r.approvalId, base.approvalId);
-  assert.ok(r.reversible && /sitemaps.delete/.test(r.undo));
-  const failing: GoogleCall = async () => { throw new Error("Google Search Console: Sitemap could not be fetched"); };
-  await assert.rejects(submitSitemap({ ...base, g: failing }), /could not be fetched/);
-  assert.deepEqual(receipts.map(x => x.outcome), ["succeeded", "failed"], "failures are receipted too");
+  const notListed: GoogleCall = async (_u, init) => init?.method === "PUT" ? null : { path: "https://labmedexpert.com/other.xml" };
+  assert.equal((await performSitemapSubmission(notListed, proposal)).outcome, "unverified", "accepted but not listed is never reported as success");
+  await assert.rejects(performSitemapSubmission(async () => { throw new Error("Google Search Console: Sitemap could not be fetched"); }, proposal), /could not be fetched/);
+  assert.deepEqual(await sitemapStatus(async () => { throw new Error("Google Search Console: Requested entity was not found."); }, base.property, base.sitemap), { listed: false, lastSubmitted: null }, "Google's 404 means absent");
+  await assert.rejects(sitemapStatus(async () => { throw new Error("Google Search Console: HTTP 503"); }, base.property, base.sitemap), /503/, "other errors stay inconclusive");
   const list = await listSitemaps(async () => ({ sitemap: [{ path: "https://labmedexpert.com/sitemap.xml", lastSubmitted: "2026-11-01T00:00:00Z", isPending: false, warnings: "2", errors: "0" }] }), "sc-domain:labmedexpert.com");
   assert.deepEqual(list[0], { path: "https://labmedexpert.com/sitemap.xml", lastSubmitted: "2026-11-01T00:00:00Z", lastDownloaded: null, isPending: false, warnings: 2, errors: 0 });
 });
