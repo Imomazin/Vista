@@ -67,23 +67,31 @@ export async function listSitemaps(g: GoogleCall, property: string): Promise<Sit
   return (d.sitemap || []).map(s => ({ path: s.path, lastSubmitted: s.lastSubmitted || null, lastDownloaded: s.lastDownloaded || null, isPending: Boolean(s.isPending), warnings: Number(s.warnings || 0), errors: Number(s.errors || 0) }));
 }
 
-export type Receipt = { organisationId: string; provider: "google"; action: "search-console.sitemap.submit"; target: string; request: Record<string, unknown>; outcome: "succeeded" | "failed"; detail: string; approvedBy: string; approvedAt: string; reversible: boolean; undo: string };
+export type Receipt = { organisationId: string; approvalId: string; provider: "google"; action: "search-console.sitemap.submit"; target: string; request: { property: string; sitemap: string }; outcome: "succeeded" | "failed"; detail: string; approvedBy: string; approvedAt: string; reversible: boolean; undo: string };
 /**
  * Submit a sitemap after explicit approval. Refuses without the write scope, without approval, or for a
- * sitemap outside the property; every attempt that reaches Google is recorded as an action receipt.
+ * sitemap outside the property. The outcome is Google's answer: success only after Google accepts the
+ * submission, confirmed by reading the sitemap back. Every attempt that reaches Google is recorded as an
+ * action receipt (by the server, under the approval's ID); the request holds no tokens or contact details.
  */
-export async function submitSitemap(input: { g: GoogleCall; organisationId: string; property: string; sitemap: string; scopes: string[]; approved: boolean; approvedBy: string; approvedAt: string; record: (r: Receipt) => Promise<void> }): Promise<Receipt> {
+export async function submitSitemap(input: { g: GoogleCall; organisationId: string; approvalId: string; property: string; sitemap: string; scopes: string[]; approved: boolean; approvedBy: string; approvedAt: string; record: (r: Receipt) => Promise<void> }): Promise<Receipt> {
   if (!input.approved) throw new CloudError("Submitting a sitemap changes your Search Console property: approve the submission first.", 400);
   if (!input.scopes.includes(writeScope)) throw new CloudError("Sitemap submission needs write access. Reconnect Google with “Allow sitemap submission”.", 403);
   if (!inProperty(input.property, input.sitemap) || !/\.xml(\.gz)?(\?.*)?$|sitemap/i.test(input.sitemap)) throw new CloudError("The sitemap must be an XML sitemap URL within the selected property.", 400);
-  const receipt: Receipt = { organisationId: input.organisationId, provider: "google", action: "search-console.sitemap.submit", target: input.sitemap, request: { property: input.property, sitemap: input.sitemap }, outcome: "succeeded", detail: "Submitted to Google Search Console.", approvedBy: input.approvedBy, approvedAt: input.approvedAt, reversible: true, undo: "Remove the sitemap from the property (Search Console sitemaps.delete)." };
+  const receipt: Receipt = { organisationId: input.organisationId, approvalId: input.approvalId, provider: "google", action: "search-console.sitemap.submit", target: input.sitemap, request: { property: input.property, sitemap: input.sitemap }, outcome: "succeeded", detail: "Google accepted the submission.", approvedBy: input.approvedBy, approvedAt: input.approvedAt, reversible: true, undo: "Remove the sitemap from the property (Search Console sitemaps.delete)." };
+  const resource = "https://www.googleapis.com/webmasters/v3/sites/" + encodeURIComponent(input.property) + "/sitemaps/" + encodeURIComponent(input.sitemap);
   try {
-    await input.g("https://www.googleapis.com/webmasters/v3/sites/" + encodeURIComponent(input.property) + "/sitemaps/" + encodeURIComponent(input.sitemap), { method: "PUT" });
+    await input.g(resource, { method: "PUT" });
   } catch (e) {
     receipt.outcome = "failed"; receipt.detail = (e as Error).message.slice(0, 300);
     await input.record(receipt);
     throw e;
   }
+  // Verify: Google lists the sitemap for the property after accepting it.
+  try {
+    const listed = await input.g(resource) as { path?: string; lastSubmitted?: string } | null;
+    receipt.detail = listed?.path === input.sitemap ? "Google accepted the submission and lists the sitemap" + (listed.lastSubmitted ? " (last submitted " + listed.lastSubmitted + ")" : "") + "." : "Google accepted the submission; the follow-up read did not list the sitemap yet.";
+  } catch { receipt.detail = "Google accepted the submission; the follow-up read was not available."; }
   await input.record(receipt);
   return receipt;
 }

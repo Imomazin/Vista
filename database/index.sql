@@ -1,7 +1,9 @@
--- VisTa Index (server). Apply after foundation.sql, in a preview database first, then production.
+-- VisTa Index (server). Apply after foundation.sql, in an isolated or preview database first, then
+-- production (validated on PostgreSQL 16 by src/lib/database.test.ts; see docs/database-migrations.md).
 -- Shared public-web observations (derived only: no page copies, no response headers) and
 -- organisation-scoped watches. Server routes write the shared index with the service role;
--- signed-in members read it; tenant-private data stays in organisation-scoped tables.
+-- signed-in members read it; tenant-private data stays in organisation-scoped tables. The worker only
+-- writes pages that are publicly indexable (2xx, no noindex) and have no query string.
 -- Retention: observations older than 13 months are removed unless an organisation watches the host.
 begin;
 
@@ -20,7 +22,7 @@ create table public.vista_index_observations(
  source text not null check(source in ('vista','common-crawl')),
  crawl text check(crawl is null or crawl ~ '^CC-MAIN-[0-9]{4}-[0-9]{2}$'),
  status integer, title text check(length(title)<=300), description text check(length(description)<=500),
- h1 text[], headings text[], words integer, text_hash text, signature integer[],
+ h1 text[], headings text[], words integer, text_hash text, signature bigint[], -- MinHash values are unsigned 32-bit
  internal_links integer, external_links integer, schema_types text[], canonical text, indexable boolean,
  links_out jsonb,                                                          -- observed outbound links for VisTa Graph (bounded)
  recorded_at timestamptz not null default now(),
@@ -40,9 +42,16 @@ create table public.vista_index_watches(
 alter table public.vista_index_pages enable row level security;
 alter table public.vista_index_observations enable row level security;
 alter table public.vista_index_watches enable row level security;
-revoke all on public.vista_index_pages, public.vista_index_observations, public.vista_index_watches from public, anon, authenticated;
+revoke all on public.vista_index_pages, public.vista_index_observations, public.vista_index_watches from public, anon, authenticated, service_role;
+revoke all on sequence public.vista_index_observations_id_seq from public, anon, authenticated, service_role;
 
--- Shared public-web index: readable by signed-in users, written only by the service role (which bypasses RLS).
+-- The server worker (service role, which bypasses RLS) upserts pages and inserts observations.
+grant select, insert, update on public.vista_index_pages to service_role;
+grant select, insert on public.vista_index_observations to service_role;
+grant usage, select on sequence public.vista_index_observations_id_seq to service_role;
+grant select on public.vista_index_watches to service_role;
+
+-- Shared public-web index: readable by signed-in users, written only by the service role.
 grant select on public.vista_index_pages, public.vista_index_observations to authenticated;
 create policy index_pages_read on public.vista_index_pages for select to authenticated using (true);
 create policy index_observations_read on public.vista_index_observations for select to authenticated using (true);
@@ -64,5 +73,6 @@ create function public.vista_index_retention() returns integer language sql secu
  select count(*)::integer from gone;
 $$;
 revoke all on function public.vista_index_retention() from public, anon, authenticated;
+grant execute on function public.vista_index_retention() to service_role;
 
 commit;

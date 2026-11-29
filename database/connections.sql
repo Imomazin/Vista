@@ -1,4 +1,5 @@
--- Tenant-scoped provider connections (R1+). Apply after foundation.sql, in a preview database first.
+-- Tenant-scoped provider connections (R1+). Apply after foundation.sql, in an isolated or preview
+-- database first (validated on PostgreSQL 16 by src/lib/database.test.ts; see docs/database-migrations.md).
 -- Each row holds one organisation's OAuth connection to one provider. `secret` is the refresh token
 -- sealed with AES-256-GCM by the server (VISTA_TOKEN_ENCRYPTION_KEY, bound to organisation and
 -- provider); browser roles can read the metadata but never the secret. Only the server, with the
@@ -17,7 +18,9 @@ create table public.vista_connections(
  primary key(organisation_id, provider)
 );
 alter table public.vista_connections enable row level security;
-revoke all on public.vista_connections from public, anon, authenticated;
+revoke all on public.vista_connections from public, anon, authenticated, service_role;
+-- The server reads the sealed secret with the service role; writes go through the functions below.
+grant select on public.vista_connections to service_role;
 grant select(organisation_id, provider, account, scopes, property, connected_by, connected_at) on public.vista_connections to authenticated;
 create policy connections_read on public.vista_connections for select to authenticated using (exists(select 1 from public.vista_memberships m where m.organisation_id = vista_connections.organisation_id and m.user_id = (select auth.uid())));
 
