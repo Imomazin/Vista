@@ -18,6 +18,8 @@ test("Health: scheduled work stays disabled until its flag is set; unbuilt adapt
   assert.equal(evaluate(cap("spider"), all).state, "disabled");
   assert.match(evaluate(cap("spider"), all).note!, /Off until VISTA_SPIDER_ENABLED is set/);
   assert.equal(evaluate(cap("spider"), { env: () => true, table: () => true }).state, "ready");
+  assert.equal(evaluate(cap("spider"), { env: () => true, table: () => true, flag: () => false }).state, "disabled");
+  assert.equal(evaluate(cap("durable-limits"), { env: () => true, table: () => true, flag: (n,v) => n === "VISTA_RATE_LIMIT_MODE" && v === "supabase" }).state, "ready");
   assert.equal(evaluate(cap("google-ads"), { env: () => true, table: () => true }).state, "not built", "a developer token alone does not make an unbuilt connection operational");
 });
 

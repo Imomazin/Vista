@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowance, effectiveLimits, parseLimits, recordUsage, usageLabels, usageKinds } from "./usage";
+import { allowance, assertAllowance, effectiveLimits, parseLimits, recordUsage, usageLabels, usageKinds } from "./usage";
 import { executeApproved, type Proposal } from "./attempts";
 
 const proposal: Proposal = { provider: "shopify", action: "shopify.product.seo-title", target: "https://shop.example/products/x", request: { id: "gid://shopify/Product/1", field: "seo_title", before: "A", after: "B" } };
@@ -58,3 +58,5 @@ test("Usage: metering never throws, and does nothing without the service role or
     assert.equal(await recordUsage("not-an-org", "export", 1, {}, ledger({}).call), false);
   } finally { delete process.env.VISTA_SUPABASE_SERVICE_ROLE_KEY; }
 });
+
+test("Usage: strict mode refuses work when the ledger cannot be read",async()=>{const names=["VISTA_SUPABASE_SERVICE_ROLE_KEY","VISTA_JOB_WORKER_KEY","VISTA_REQUIRE_USAGE_LEDGER"] as const;const before=names.map(k=>process.env[k]);try{process.env.VISTA_SUPABASE_SERVICE_ROLE_KEY="service";const failing=(async()=>{throw Error("ledger down");}) as never;delete process.env.VISTA_REQUIRE_USAGE_LEDGER;assert.equal(await assertAllowance(input.organisationId,"ai.sampling",1,failing),null);process.env.VISTA_REQUIRE_USAGE_LEDGER="1";await assert.rejects(assertAllowance(input.organisationId,"ai.sampling",1,failing),/no provider action was started/);}finally{names.forEach((k,i)=>before[i]===undefined?delete process.env[k]:process.env[k]=before[i]);}});

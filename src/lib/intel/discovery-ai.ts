@@ -17,7 +17,7 @@ import { siteKey } from "./page";
 export type AiConfig = { mode: "public" | "members" | "off"; key: string; model: string; base: string };
 export function aiConfig(env: Record<string, string | undefined> = process.env): AiConfig {
   const raw = (env.VISTA_DISCOVERY_AI || "public").toLowerCase();
-  const mode = raw === "off" || raw === "members" ? raw : "public";
+  const mode = raw === "public" || raw === "members" ? raw : "off";
   // Test-only fixture endpoint (never on Vercel).
   const test = env.VERCEL !== "1" && env.VISTA_TEST_OPENAI_URL ? env.VISTA_TEST_OPENAI_URL : "";
   const model = env.OPENAI_DISCOVERY_MODEL || env.OPENAI_SAMPLING_MODEL || "gpt-4.1-mini";
@@ -25,6 +25,13 @@ export function aiConfig(env: Record<string, string | undefined> = process.env):
 }
 export function aiAvailable(env: Record<string, string | undefined> = process.env) { const c = aiConfig(env); return c.mode !== "off" && Boolean(c.key); }
 
+/** Explicit zero stops paid discovery; malformed values must not silently restore the default. */
+export function discoveryDailyBudget(raw: string | undefined = process.env.VISTA_DISCOVERY_DAILY_AI_CALLS): number {
+  if (raw === undefined || raw.trim() === "") return 400;
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || !Number.isSafeInteger(n) || n < 0) throw new CloudError("AI discovery budget configuration needs review.", 503);
+  return n;
+}
 // Competitor research may take a second, direct-competitor round, so it allows two requests per discovery.
 const allowance: Record<string, [number, number]> = { profile: [10, 60], competitors: [20, 120], geo: [48, 300] };
 export async function aiAllowance(request: Request, kind: "profile" | "competitors" | "geo", calls = 1) {
@@ -32,10 +39,11 @@ export async function aiAllowance(request: Request, kind: "profile" | "competito
   if (cfg.mode === "off" || !cfg.key) throw new CloudError("AI-assisted discovery is not configured on this deployment; recommendations use website evidence only.", 503);
   const member = await isMember(request);
   if (cfg.mode === "members" && !member) throw new CloudError("Sign in to use AI-assisted discovery; recommendations use website evidence only.", 401);
+  const budget = discoveryDailyBudget();
+  if (budget === 0 || calls > budget) throw new CloudError("The deployment's daily AI discovery budget has been used; recommendations use website evidence only.", 429);
   const [anon, signed] = allowance[kind];
   const mine = await requestLimit(request, "discovery-ai-" + kind + (member ? "-member" : ""), member ? signed : anon, 86400);
   if (!mine.allowed) throw new CloudError("The daily AI discovery allowance for this connection has been used; recommendations use website evidence only.", 429);
-  const budget = Math.max(0, Math.floor(Number(process.env.VISTA_DISCOVERY_DAILY_AI_CALLS) || 400));
   let global = { allowed: true };
   for (let i = 0; i < calls && global.allowed; i += 1) global = await requestLimit(new Request("https://vista.internal/", { headers: { "x-real-ip": "deployment" } }), "discovery-ai-deployment", budget, 86400);
   if (!global.allowed) throw new CloudError("The deployment's daily AI discovery budget has been used; recommendations use website evidence only.", 429);

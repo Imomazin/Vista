@@ -32,7 +32,7 @@ const adminUrl = process.env.VISTA_TEST_DATABASE_URL || "";
 const skip = adminUrl ? false : "set VISTA_TEST_DATABASE_URL (scripts/validate-database.sh starts an isolated PostgreSQL)";
 /** Production order: the four already applied, then the four new migrations. */
 export const existingMigrations = ["foundation.sql", "jobs.sql", "ai-exposure.sql", "google-reports.sql"];
-export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql", "interventions.sql", "usage.sql"];
+export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql", "interventions.sql", "usage.sql", "rate-limits.sql"];
 const sqlFile = (name: string) => readFile(new URL("../../database/" + name, import.meta.url), "utf8");
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -135,12 +135,24 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
   const reset = () => pool.query("delete from vista_spider_queue; delete from vista_spider_hosts; delete from vista_spider_schedules;");
   const hostsReady = () => pool.query("update vista_spider_hosts set last_fetch = now() - interval '1 hour'");
   try {
-    await t.test("all fourteen migrations apply in production order; every new table has row-level security", async () => {
+    await t.test("all fifteen migrations apply in production order; every new table has row-level security", async () => {
       const r = await pool.query("select c.relname, c.relrowsecurity from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname = any($1) order by 1", [["vista_index_pages", "vista_index_observations", "vista_index_watches", "vista_spider_queue", "vista_spider_hosts", "vista_spider_schedules", "vista_connections", "vista_action_receipts"]]);
       assert.equal(r.rows.length, 8);
       assert.ok(r.rows.every(x => x.relrowsecurity), "RLS enabled on " + r.rows.filter(x => !x.relrowsecurity).map(x => x.relname));
     });
 
+    await t.test("native request counters are atomic, expire, and are not callable by browser roles",async()=>{
+      const key="a".repeat(64);
+      const take=()=>as(pool,service,"select * from public.vista_take_request_limit($1,$2)",[key,600]);
+      const values=await Promise.all(Array.from({length:12},take));
+      assert.deepEqual(values.map(v=>v.rows[0].hits).sort((a,b)=>a-b),Array.from({length:12},(_,i)=>i+1));
+      await rejects(as(pool,anon,"select * from public.vista_take_request_limit($1,600)",[key]),"42501","anon counter");
+      await rejects(as(pool,user(ids.ownerA),"select * from public.vista_take_request_limit($1,600)",[key]),"42501","member counter");
+      await rejects(as(pool,user(ids.ownerA),"select * from public.vista_request_limits"),"42501","member table");
+      await pool.query("update public.vista_request_limits set expires_at=now()-interval '1 second' where key_hash=$1",[key]);
+      assert.equal((await take()).rows[0].hits,1);
+      await rejects(as(pool,service,"select * from public.vista_take_request_limit($1,600)",["raw-address"]),"22023","raw identifier");
+    });
     await t.test("the read-only post-application check (database/verify-new-migrations.sql) reports every check as passed", async () => {
       const rows = (await pool.query(await sqlFile("verify-new-migrations.sql"))).rows as { check_name: string; ok: boolean }[];
       assert.equal(rows.length, 17);

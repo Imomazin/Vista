@@ -4,7 +4,7 @@ This page covers VisTa's database migrations: their order, how they are validate
 
 - **Issue #46.** Four migrations (`index.sql`, `spider.sql`, `connections.sql`, `receipts.sql`) were corrected and validated for [Issue #46](https://github.com/imomazin/vista/issues/46).
 - **Additive.** `connections-analytics.sql` (GA4 tenant reports) and `search-history.sql` (stored Search Console history and rank tracking) add new objects only.
-- **Production state.** Migrations 5–9 were applied to production on 29 November 2026. `verify-new-migrations.sql` returned 12 of 12 checks with `ok = true`. **Do not apply them again.** Only `search-history.sql` is new.
+- **Production state.** Migrations 1–14 are applied and the production verification script returned 17/17 checks true on 29 November 2026. **Do not reapply these migrations.** Optional migration 15 adds native durable request protection.
 
 Validation uses isolated PostgreSQL only, with no paid resources.
 
@@ -21,18 +21,18 @@ Validation uses isolated PostgreSQL only, with no paid resources.
 | 7 | `database/connections.sql` | Applied and verified (29 Nov 2026) | 1 |
 | 8 | `database/receipts.sql` | Applied and verified (29 Nov 2026) | 1 |
 | 9 | `database/connections-analytics.sql` | Applied and verified (29 Nov 2026) | 7 |
-| 10 | `database/search-history.sql` | **Not applied** | 1 |
-| 11 | `database/advisories.sql` (Supabase advisor follow-up, see [security-advisories.md](security-advisories.md)) | **Not applied** | 7, 9, 10 |
-| 12 | `database/attempts.sql` (durable execution attempts: the action outbox) | **Not applied** | 8, 11 |
-| 13 | `database/interventions.sql` (Activation Studio: interventions, history, measurements) | **Not applied** | 8, 12 |
-| 14 | `database/usage.sql` (usage ledger and owner-set entitlements) | **Not applied** | 1 |
-| check | `database/verify-new-migrations.sql` | Read-only, 17 checks. On production today, 12 are true. The rows for 10–14 read false (not an error) until those are applied; then 17/17 | 5–14 |
+| 10 | `database/search-history.sql` | Applied and verified (29 Nov 2026) | 1 |
+| 11 | `database/advisories.sql` (Supabase advisor follow-up, see [security-advisories.md](security-advisories.md)) | Applied and verified (29 Nov 2026) | 7, 9, 10 |
+| 12 | `database/attempts.sql` (durable execution attempts: the action outbox) | Applied and verified (29 Nov 2026) | 8, 11 |
+| 13 | `database/interventions.sql` (Activation Studio: interventions, history, measurements) | Applied and verified (29 Nov 2026) | 8, 12 |
+| 14 | `database/usage.sql` (usage ledger and owner-set entitlements) | Applied and verified (29 Nov 2026) | 1 |
+| check | `database/verify-new-migrations.sql` | Read-only, 17 checks. Production verified 17/17 on 29 Nov 2026 | 5–14 |
 
 Each migration runs in one transaction (`begin … commit`). It either applies completely or not at all. Each one creates only new objects, so it changes nothing that already exists.
 
-## Consolidated outstanding sequence (P0)
+## Historical application sequence (P0; completed)
 
-**Production state.** Production (audited 29 Nov 2026 at `ab3a230`) has migrations 1–9, with `verify-new-migrations.sql` at 12/12. The repository contains no newer migrations than those below. The production database itself is not readable from engineering sessions, so confirm with the verification script before applying.
+**Completed.** All five files below were applied in order to the production database and verified 17/17 on 29 November 2026. Do not run them again.
 
 | Step | Apply | Depends on | Adds | Security validation (PostgreSQL 16, strict and Supabase-default modes) |
 |---|---|---|---|---|
@@ -49,7 +49,7 @@ foundation(1) ─┬─ connections(7) ─┬─ connections-analytics(9) ─┐
                └─ search-history(10) ─────────────────────────────┘ (advisories applies after it)
 ```
 
-Apply the four files once each, in this order, in the Supabase SQL editor. Each must end with `COMMIT`. Then run `database/verify-new-migrations.sql`: all 16 rows must be `true`. Rows for migrations not yet applied read `false`, never an error, so the script can also show progress part-way. Rollback SQL is under *Rollback* below.
+The five files above have already been applied. Run `database/verify-new-migrations.sql` to confirm 17/17, without changing data.
 
 ## What Issue #46 changed
 
