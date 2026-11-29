@@ -11,6 +11,38 @@ const clean = (s: unknown, max = 220) => String(s ?? "").replace(/[\u0000-\u001F
 
 export type BotAction = { label: string; hash: string; discover?: string; launch?: boolean };
 
+const viewIds = new Set(["studio", "experience", "investigation", "command", "audit", "benchmark", "content", "workspace", "engines", "decisions", "measurements", "pricing", "demo"]);
+const studioTabs = new Set(["brief", "cockpit", "technical", "content", "authority", "competitors", "geo", "search", "findings", "monitoring", "decisions", "activation", "campaigns", "social", "crm", "executive", "portfolio"]);
+/** A BoT action may only open a VisTa view or Studio tab, and only start discovery for a public web address. */
+export function safeBotAction(a: BotAction): boolean {
+  const m = /^#([a-z]+)(?:\/([a-z0-9-]{1,30}))?$/.exec(a.hash);
+  if (!m || !viewIds.has(m[1]) || (m[1] === "studio" && m[2] !== undefined && !studioTabs.has(m[2]))) return false;
+  if (a.discover !== undefined) { try { const u = new URL(a.discover); if (!/^https?:$/.test(u.protocol) || u.username || u.password) return false; } catch { return false; } }
+  return true;
+}
+
+/**
+ * Requests to act (publish, send, enable, change, delete) are never carried out from the chat. The BoT
+ * says so plainly and opens the panel where a person previews and approves the action, so a
+ * conversation, or text inside evidence, can never trigger a change. Questions about how to do
+ * something ("how do I…") are left to the guide.
+ */
+export function writeIntent(question: string): { text: string; actions: BotAction[] } | null {
+  const q = question.toLowerCase();
+  if (/^\s*(how|what|why|where|when|which|who)\b/.test(q)) return null;
+  if (/\b(enable|activate|launch|turn on|unpause|resume|start|go live with)\b.*\b(campaigns?|ads?|ad sets?|adverts?)\b|\b(increase|raise|double|boost|up)\b.*\b(budget|spend|bid)s?\b/.test(q))
+    return { text: "VisTa never enables a campaign, raises a budget or changes live targeting, and VisTa BoT cannot act on an ad account. Campaigns are created paused. Enabling them and the spend happen in Google Ads or Meta Ads Manager, after you authorise the spend. You can review the draft and its exact paused request in Campaign Studio.", actions: [{ label: "Open Campaign Studio", hash: "#studio/campaigns" }] };
+  if (/\b(send|email|e-mail|message|dm|text|contact|reach out to|follow up with|outreach)\b.*\b(to|them|prospects?|leads?|customers?|clients?|contacts?|list|everyone|people)\b/.test(q))
+    return { text: "VisTa does not send emails, messages or outreach, and having someone's address is not permission to contact them. Record a qualified lead or a follow-up task in Revenue & CRM, where a person decides what to send.", actions: [{ label: "Open Revenue & CRM", hash: "#studio/crm" }] };
+  if (/\b(post|publish|tweet|share|schedule)\b.*\b(linkedin|facebook|instagram|twitter|x\.com|social|feed)\b/.test(q))
+    return { text: "VisTa does not publish to social channels. Draft posts from your pages in Social Studio, have them approved by a named person, then publish from your own scheduling tool.", actions: [{ label: "Open Social Studio", hash: "#studio/social" }] };
+  if (/\b(delete|remove|wipe|erase|purge)\b.*\b(data|account|organi[sz]ation|investigations?|projects?|connections?|receipts?|everything)\b/.test(q))
+    return { text: "VisTa BoT does not delete anything. An owner removes data or connections in the relevant panel, with a confirmation step.", actions: [{ label: "Open workspace", hash: "#workspace" }] };
+  if (/\b(change|update|fix|edit|rewrite|apply|deploy|merge|submit|implement)\b.*\b(titles?|meta|descriptions?|alt text|headings?|pages?|site|website|store|products?|collections?|pull requests?|prs?|sitemaps?|redirects?|canonicals?)\b/.test(q))
+    return { text: "I can't change your website from the chat. An owner or editor previews and approves each change in Activation Studio, or for WordPress, Shopify and GitHub in Search & analytics. VisTa then applies it only if nothing changed since the preview, reads it back and keeps a receipt you can revert from.", actions: [{ label: "Open Activation Studio", hash: "#studio/activation" }, { label: "Open Search & analytics", hash: "#studio/search" }] };
+  return null;
+}
+
 /** "Investigate example.com", "audit https://…", "research competitors for …": a website to run Intelligent Discovery on. */
 export function discoveryRequest(question: string): { website: string; host: string } | null {
   const intent = /\b(investigat\w*|audit\w*|analy[sz]\w*|discover\w*|research\w*|assess\w*|scan\w*|review\w*|profil\w*|benchmark\w*|look (at|into)|check out|evaluate\w*|study)\b/i;
