@@ -466,3 +466,5 @@ a.rec-value{text-decoration:none}a.rec-value:hover{text-decoration:underline}
 .social-card img{width:100%;max-height:160px;object-fit:cover;border-radius:10px;border:1px solid var(--iv-line)}
 .social-card textarea{width:100%;font:inherit;resize:vertical}.social-card small.over{color:var(--iv-warn);font-weight:600}
 .social-card footer{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.social-when{display:flex;gap:8px;align-items:center;color:var(--iv-sub)}
+/* Impact Intelligence grades (mandate §8) */
+.impact-outperformed strong{color:var(--iv-emerald)}.impact-underperformed strong{color:var(--iv-warn)}.impact-in-line strong,.impact-insufficient strong{color:var(--iv-sub)}

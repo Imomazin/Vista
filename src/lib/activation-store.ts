@@ -5,7 +5,8 @@
  */
 import { CloudError, provider } from "./cloud";
 import { serviceKey } from "./intel/spider";
-import { baselinePeriod, compareSnapshots, measurable, measurementWindow, pageSnapshot, type Snapshot } from "./activation";
+import { baselinePeriod, compareSnapshots, measurable, measurementWindow, pageRows, pageSnapshot, snapshotFromRows, type Snapshot } from "./activation";
+import { controlComparison } from "./impact";
 import type { GoogleCall } from "./search-console";
 
 type Call = typeof provider;
@@ -72,12 +73,16 @@ export async function measureDue(input: { organisationId: string; g: GoogleCall;
   for (const m of due) {
     if (!measurable(m.window_end, now)) { run.waiting += 1; continue; }
     run.due += 1;
-    const after = await pageSnapshot(input.g, m.scope.property, m.scope.pages, { startDate: m.window_start, endDate: m.window_end }, now);
+    // Both windows for every page of the property: the changed pages, and the rest of the site as the control group.
+    const window = { startDate: m.window_start, endDate: m.window_end };
+    const [rowsAfter, rowsBefore] = await Promise.all([pageRows(input.g, m.scope.property, window), pageRows(input.g, m.scope.property, m.baseline.period)]);
+    const after = snapshotFromRows(m.scope.property, m.scope.pages, window, rowsAfter, now);
     const outcome = compareSnapshots(m.baseline, after);
+    const impact = controlComparison({ targets: m.scope.pages, before: rowsBefore.map(r => ({ page: r.keys[0], clicks: r.clicks, impressions: r.impressions })), after: rowsAfter.map(r => ({ page: r.keys[0], clicks: r.clicks, impressions: r.impressions })) });
     const status = outcome.direction === "insufficient" ? "insufficient" : "measured";
-    await call("/rest/v1/vista_measurements?id=eq." + m.id, json("PATCH", { status, outcome: { ...outcome, afterSnapshot: after }, measured_at: now.toISOString() }), key());
+    await call("/rest/v1/vista_measurements?id=eq." + m.id, json("PATCH", { status, outcome: { ...outcome, afterSnapshot: after, impact }, measured_at: now.toISOString() }), key());
     await call("/rest/v1/vista_interventions?id=eq." + m.intervention_id + "&organisation_id=eq." + input.organisationId, json("PATCH", { status: "measured" }), key());
-    await event(call, input.organisationId, m.intervention_id, null, "measured", { direction: outcome.direction, clicks: outcome.change.clicks, clicksRelative: outcome.change.clicksRelative, adverse: outcome.adverse });
+    await event(call, input.organisationId, m.intervention_id, null, "measured", { direction: outcome.direction, clicks: outcome.change.clicks, clicksRelative: outcome.change.clicksRelative, adverse: outcome.adverse, impact: impact.grade, lift: impact.lift });
     if (status === "measured") run.measured += 1; else run.insufficient += 1;
   }
   return run;
