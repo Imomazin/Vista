@@ -80,6 +80,17 @@ A configured credential is not proof of provider access: only a passing smoke te
 | Environment variables | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` (Vercel, sensitive) |
 | Smoke test | The GitHub smoke test in [provider-setup.md](provider-setup.md): install, preview, open a pull request (the default branch is unchanged), merge in GitHub, then check status (merged, checks, production deployment verified) |
 
+## Shopify (store SEO changes)
+
+| Item | Value |
+|---|---|
+| Status | Implemented and fixture-tested; **blocked** on the Shopify app registration and an owned development store |
+| Account | A Shopify Dev Dashboard app owned by the VisTa owner |
+| Redirect URL (implemented, exact) | `https://vista.ambidexters.com/api/connections/shopify/callback` |
+| Scopes | `read_products`, `write_products` |
+| Environment variables | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` (Vercel, sensitive); optional `SHOPIFY_API_VERSION` (default `2026-10`) |
+| Smoke test | The Shopify smoke test in [provider-setup.md](provider-setup.md) on a development store: connect, preview, apply, revert, disconnect |
+
 ## Google Ads and Meta (Campaign Studio, paused only)
 
 | Item | Value |
