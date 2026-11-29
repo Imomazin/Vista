@@ -72,12 +72,17 @@ export function measurementWindow(changedAt: Date) { const start = Date.parse(ym
 /** A window can be measured once Google's data for its last day is final (three days later). */
 export const measurable = (windowEnd: string, now: Date) => Date.parse(windowEnd) + 3 * DAY <= now.getTime();
 
-/** Page-level Search Console metrics for the affected pages over a period (web search, final data). */
-export async function pageSnapshot(g: GoogleCall, property: string, pages: string[], period: { startDate: string; endDate: string }, now = new Date()): Promise<Snapshot> {
+type Row = { keys: string[]; clicks: number; impressions: number; position: number };
+/** Every page of the property with data in a period (web search, final data): the changed pages and the control group. */
+export async function pageRows(g: GoogleCall, property: string, period: { startDate: string; endDate: string }): Promise<Row[]> {
+  const d = await g("https://www.googleapis.com/webmasters/v3/sites/" + encodeURIComponent(property) + "/searchAnalytics/query", { method: "POST", body: JSON.stringify({ ...period, dimensions: ["page"], type: "web", dataState: "final", rowLimit: 25000 }) }) as { rows?: Row[] } | null;
+  return d?.rows || [];
+}
+/** Page-level metrics for the affected pages, from rows already fetched for the period. */
+export function snapshotFromRows(property: string, pages: string[], period: { startDate: string; endDate: string }, all: Row[], now = new Date()): Snapshot {
   const wanted = [...new Set(pages.map(normPage))].slice(0, 50);
   if (!wanted.length) throw new CloudError("The intervention has no pages to measure.", 400);
-  const d = await g("https://www.googleapis.com/webmasters/v3/sites/" + encodeURIComponent(property) + "/searchAnalytics/query", { method: "POST", body: JSON.stringify({ ...period, dimensions: ["page"], type: "web", dataState: "final", rowLimit: 25000 }) }) as { rows?: { keys: string[]; clicks: number; impressions: number; position: number }[] } | null;
-  const rows = (d?.rows || []).filter(r => wanted.includes(normPage(r.keys[0])));
+  const rows = all.filter(r => wanted.includes(normPage(r.keys[0])));
   const clicks = rows.reduce((s, r) => s + r.clicks, 0), impressions = rows.reduce((s, r) => s + r.impressions, 0);
   const weighted = rows.reduce((s, r) => s + r.position * r.impressions, 0);
   return {
@@ -85,6 +90,11 @@ export async function pageSnapshot(g: GoogleCall, property: string, pages: strin
     metrics: { clicks, impressions, ctr: impressions ? Math.round(clicks / impressions * 10000) / 10000 : null, position: impressions ? Math.round(weighted / impressions * 10) / 10 : null, pagesWithData: rows.length, pages: wanted.length },
     byPage: rows.map(r => ({ page: r.keys[0], clicks: r.clicks, impressions: r.impressions, position: r.impressions ? Math.round(r.position * 10) / 10 : null })),
   };
+}
+/** Page-level Search Console metrics for the affected pages over a period (web search, final data). */
+export async function pageSnapshot(g: GoogleCall, property: string, pages: string[], period: { startDate: string; endDate: string }, now = new Date()): Promise<Snapshot> {
+  if (![...new Set(pages.map(normPage))].length) throw new CloudError("The intervention has no pages to measure.", 400);
+  return snapshotFromRows(property, pages, period, await pageRows(g, property, period), now);
 }
 
 export type Comparison = {

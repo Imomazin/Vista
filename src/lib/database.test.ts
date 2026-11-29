@@ -531,10 +531,12 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
       process.env.VISTA_SUPABASE_SERVICE_ROLE_KEY = "service-token";
       try {
         const call = restAdapter(pool, { "service-token": service });
-        const before = { rows: [{ keys: ["https://a.example/about/"], clicks: 100, impressions: 5000, position: 9 }, { keys: ["https://a.example/courses/"], clicks: 50, impressions: 2500, position: 7 }] };
-        const after = { rows: [{ keys: ["https://a.example/about/"], clicks: 160, impressions: 5200, position: 6 }, { keys: ["https://a.example/courses/"], clicks: 60, impressions: 2600, position: 6 }] };
-        let phase: "before" | "after" = "before";
-        const g: GoogleCall = async () => (phase === "before" ? before : after);
+        // The rest of the site (20 unchanged pages, +5%) is the control group for the impact comparison.
+        const control = (factor: number) => Array.from({ length: 20 }, (_, i) => ({ keys: ["https://a.example/p" + i + "/"], clicks: Math.round((40 + i * 3) * factor), impressions: Math.round((40 + i * 3) * 25 * factor), position: 12 }));
+        const before = { rows: [{ keys: ["https://a.example/about/"], clicks: 100, impressions: 5000, position: 9 }, { keys: ["https://a.example/courses/"], clicks: 50, impressions: 2500, position: 7 }, ...control(1)] };
+        const after = { rows: [{ keys: ["https://a.example/about/"], clicks: 160, impressions: 5200, position: 6 }, { keys: ["https://a.example/courses/"], clicks: 60, impressions: 2600, position: 6 }, ...control(1.05)] };
+        // Rows by the requested period: the measurement window (from December) or the baseline period before it.
+        const g: GoogleCall = async (_url, init) => (String(JSON.parse(String(init?.body)).startDate) >= "2026-12-01" ? after : before);
         const t0 = new Date("2026-11-29T10:00:00Z");
         const base = await captureBaseline({ organisationId: ids.orgA, interventionId: a.id, g, property: "sc-domain:a.example", actor: ids.editorA, call, now: t0 });
         assert.deepEqual(base?.metrics, { clicks: 150, impressions: 7500, ctr: 0.02, position: 8.3, pagesWithData: 2, pages: 2 });
@@ -545,16 +547,15 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
         const m = (await pool.query("select status, window_start::text, window_end::text, receipt_id from vista_measurements where intervention_id = $1", [a.id])).rows[0];
         assert.deepEqual(m, { status: "scheduled", window_start: "2026-12-02", window_end: "2026-12-29", receipt_id: receipt });
         assert.deepEqual(await measureDue({ organisationId: ids.orgA, g, call, now: new Date("2026-12-20T00:00:00Z") }), { due: 0, measured: 0, insufficient: 0, waiting: 1 }, "not before the window's data is final");
-        phase = "after";
         assert.deepEqual(await measureDue({ organisationId: ids.orgA, g, call, now: new Date("2027-01-02T00:00:00Z") }), { due: 1, measured: 1, insufficient: 0, waiting: 0 });
-        const outcome = (await pool.query("select outcome->>'direction' as direction, (outcome->'change'->>'clicks')::int as clicks from vista_measurements where intervention_id = $1", [a.id])).rows[0];
-        assert.deepEqual(outcome, { direction: "improved", clicks: 70 });
+        const outcome = (await pool.query("select outcome->>'direction' as direction, (outcome->'change'->>'clicks')::int as clicks, outcome->'impact'->>'grade' as grade, (outcome->'impact'->>'lift')::int as lift, (outcome->'impact'->'control'->>'pages')::int as control from vista_measurements where intervention_id = $1", [a.id])).rows[0];
+        assert.deepEqual(outcome, { direction: "improved", clicks: 70, grade: "outperformed", lift: 62, control: 20 }, "220 clicks against about 158 expected at the rest of the site's +5%");
         assert.equal((await pool.query("select status from vista_interventions where id = $1", [a.id])).rows[0].status, "measured");
         assert.deepEqual((await pool.query("select kind from vista_intervention_events where intervention_id = $1 order by id", [a.id])).rows.map(r => r.kind), ["created", "status", "baseline", "status", "executed", "status", "status", "measured"], "created, approved, baseline, executed (status and event), measuring, measured (status and outcome event)");
         // A manual action is reported done by a person, then measured; it is never marked executed.
         const manual = await insert(user(ids.editorA), interventionRow({ ...finding, id: "thin-content", title: "Thin content" }, { organisationId: ids.orgA, projectId: "p1", investigationId: null, userId: ids.editorA, wordpress: false }));
         await setStatus(user(ids.editorA), manual.id, "approved");
-        phase = "before"; await captureBaseline({ organisationId: ids.orgA, interventionId: manual.id, g, property: "sc-domain:a.example", actor: ids.editorA, call, now: t0 });
+        await captureBaseline({ organisationId: ids.orgA, interventionId: manual.id, g, property: "sc-domain:a.example", actor: ids.editorA, call, now: t0 });
         assert.equal(await setStatus(user(ids.editorA), manual.id, "reported_done"), "reported_done");
         assert.deepEqual(await scheduleAfterReport({ organisationId: ids.orgA, interventionId: manual.id, call, now: t0 }), { measuring: true });
         assert.equal((await pool.query("select status from vista_interventions where id = $1", [manual.id])).rows[0].status, "measuring");
