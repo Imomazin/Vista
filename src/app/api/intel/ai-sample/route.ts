@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { authenticated, CloudError, membership, organisationId, readJson, requireSameOrigin } from "@/lib/cloud";
 import { requireProviderOwner } from "@/lib/external-integrations";
 import { requestLimit } from "@/lib/rate-limit";
+import { assertAllowance, recordUsage } from "@/lib/usage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,6 +26,8 @@ export async function POST(request: Request) {
     requireProviderOwner(org, role, process.env.VISTA_PROVIDER_ORGANISATION_ID);
     const key = process.env.OPENAI_API_KEY;
     if (!key) throw new CloudError("No AI provider is configured. Record observations manually instead.", 503);
+    // Each sample is a paid OpenAI call: refused when the owner's monthly limit is reached, metered when it runs.
+    await assertAllowance(org, "ai.sampling");
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (prompt.length < 12 || prompt.length > 900) throw new CloudError("Prompts must be 12–900 characters.");
     const model = process.env.OPENAI_SAMPLING_MODEL || "gpt-4.1-mini";
@@ -39,6 +42,7 @@ export async function POST(request: Request) {
     const data = await response.json() as { model?: string; output?: { content?: Block[] }[] };
     const blocks = (data.output || []).flatMap(o => o.content || []);
     const text = blocks.filter(b => b.type === "output_text").map(b => String(b.text || "")).join("\n").slice(0, 16000);
+    await recordUsage(org, "ai.sampling", 1, { model: data.model || model, webSearch: usedSearch });
     if (!text) throw new CloudError("The AI provider returned no answer text.", 502);
     const citations = blocks.flatMap(b => b.annotations || []).filter(a => a.type === "url_citation" && typeof a.url === "string").map(a => ({ url: String(a.url).slice(0, 600), title: String(a.title || "").slice(0, 200) }));
     const unique = [...new Map(citations.map(c => [c.url, c])).values()].slice(0, 30);
