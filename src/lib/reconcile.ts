@@ -3,7 +3,8 @@
  * state and decides the outcome. They only read; they never repeat a change.
  */
 import { googleOAuthConfig, sealingKey } from "./connections";
-import { accessToken, hubspotAccess, wordpressCredentials } from "./connections-store";
+import { accessToken, githubInstallation, hubspotAccess, wordpressCredentials } from "./connections-store";
+import { branchFor, githubCaller, githubConfig, installationToken, prForBranch } from "./github-app";
 import { findCreatedSince, hubspotConfig } from "./hubspot";
 import type { Reconciler } from "./attempts";
 import { googleCaller, sitemapStatus, sitemapUndo } from "./search-console";
@@ -39,6 +40,18 @@ export function reconcilers(): Record<string, Reconciler> {
       const id = await findCreatedSince(h, cfg.key, object, digest, a.created_at, object === "deals" ? req.pipelineId : undefined);
       if (id) return { outcome: "unverified", detail: "A matching " + object.slice(0, -1) + " (HubSpot ID " + id + ") was created after the approval; the remaining steps could not be confirmed.", reversible: false, undo: "Check the record in HubSpot." };
       return { inconclusive: "No matching new record yet; an existing record may have been used." };
+    },
+    github: async a => {
+      const cfg = githubConfig();
+      if (!cfg) return { inconclusive: "GitHub is not configured." };
+      const req = a.request as { repo?: string; rule?: string };
+      if (!req.repo || !a.approval_id) return { inconclusive: "The attempt does not describe a pull request." };
+      const inst = await githubInstallation(cfg.key, a.organisation_id);
+      const g = githubCaller(await installationToken(cfg, inst.installationId, req.repo));
+      const branch = branchFor(req.rule || "fix", a.approval_id), found = await prForBranch(g, req.repo, branch);
+      if (found.pr) return { outcome: "succeeded", detail: "GitHub has pull request #" + found.pr.number + " " + found.pr.html_url + " from " + branch + ". Not merged by VisTa.", reversible: true, undo: "Close the pull request and delete the branch " + branch + "." };
+      if (found.branchExists) return { outcome: "unverified", detail: "The branch " + branch + " exists but no pull request was opened.", reversible: false, undo: "Delete the branch " + branch + " in GitHub." };
+      return { outcome: "failed", detail: "No branch or pull request exists; nothing was changed in the repository.", reversible: false, undo: "Nothing to undo." };
     },
     google: async a => {
       const cfg = googleOAuthConfig();
