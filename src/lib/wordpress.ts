@@ -17,13 +17,23 @@ import { crawlerUserAgent, FetchFailure, resolvePublic, testOrigins, validatePub
 export type WpCredentials = { site: string; username: string; password: string };
 export type WpResponse = { status: number; json: unknown };
 export type WpTransport = (method: "GET" | "POST" | "DELETE", url: string, body: unknown, auth: string) => Promise<WpResponse>;
-export type ChangeField = "title" | "excerpt" | "alt_text";
+export type ChangeField = "title" | "excerpt" | "alt_text" | "meta_description" | "seo_title";
 export type WpKind = "page" | "post" | "media";
-export type WpTarget = { kind: WpKind; id: number; link: string; field: ChangeField; current: string };
+export type WpTarget = { kind: WpKind; id: number; link: string; field: ChangeField; current: string; metaKey?: string };
 
 const collection: Record<WpKind, string> = { page: "pages", post: "posts", media: "media" };
-export const fieldLabels: Record<ChangeField, string> = { title: "Title", excerpt: "Excerpt", alt_text: "Image alternative text" };
-const limits: Record<ChangeField, number> = { title: 200, excerpt: 600, alt_text: 250 };
+export const fieldLabels: Record<ChangeField, string> = { title: "Title", excerpt: "Excerpt", alt_text: "Image alternative text", meta_description: "Meta description", seo_title: "SEO title" };
+const limits: Record<ChangeField, number> = { title: 200, excerpt: 600, alt_text: 250, meta_description: 320, seo_title: 200 };
+/**
+ * SEO plugin fields VisTa may change: only when the site exposes the plugin's post meta through the core
+ * WordPress REST API (registered with show_in_rest), so the Editor's own permissions apply and the value
+ * can be read back. VisTa never calls plugin-private endpoints.
+ */
+export const seoMetaKeys: Record<"meta_description" | "seo_title", { key: string; plugin: string }[]> = {
+  meta_description: [{ key: "_yoast_wpseo_metadesc", plugin: "Yoast SEO" }, { key: "rank_math_description", plugin: "Rank Math" }, { key: "_seopress_titles_desc", plugin: "SEOPress" }, { key: "_genesis_description", plugin: "The SEO Framework" }],
+  seo_title: [{ key: "_yoast_wpseo_title", plugin: "Yoast SEO" }, { key: "rank_math_title", plugin: "Rank Math" }, { key: "_seopress_titles_title", plugin: "SEOPress" }, { key: "_genesis_title", plugin: "The SEO Framework" }],
+};
+const pluginNamespaces: Record<string, string> = { "yoast/v1": "Yoast SEO", "rankmath/v1": "Rank Math", "aioseo/v1": "All in One SEO", "seopress/v1": "SEOPress", "tsf/v1": "The SEO Framework" };
 const MAX_RESPONSE = 2 * 1024 * 1024;
 
 /** The site address: public, HTTPS (except local test origins), no credentials, query or fragment; a subdirectory install keeps its path. */
@@ -88,8 +98,25 @@ export async function verifyWordPress(c: WpCredentials, t: WpTransport = pinnedT
 }
 
 const norm = (u: string) => { try { const x = new URL(u); return (x.origin + x.pathname).replace(/\/+$/, "").toLowerCase(); } catch { return u.toLowerCase(); } };
-type WpObject = { id?: number; link?: string; status?: string; source_url?: string; title?: { raw?: string }; excerpt?: { raw?: string }; alt_text?: string; media_details?: { sizes?: Record<string, { source_url?: string }> } };
-const currentOf = (o: WpObject, field: ChangeField): string | null => field === "title" ? (o.title?.raw ?? null) : field === "excerpt" ? (o.excerpt?.raw ?? null) : (typeof o.alt_text === "string" ? o.alt_text : null);
+type WpObject = { id?: number; link?: string; status?: string; source_url?: string; title?: { raw?: string }; excerpt?: { raw?: string }; alt_text?: string; meta?: Record<string, unknown>; media_details?: { sizes?: Record<string, { source_url?: string }> } };
+const metaKeyOf = (o: WpObject, field: ChangeField) => field === "meta_description" || field === "seo_title" ? seoMetaKeys[field].find(k => o.meta && typeof o.meta[k.key] === "string")?.key : undefined;
+const currentOf = (o: WpObject, field: ChangeField, metaKey?: string): string | null => {
+  if (field === "meta_description" || field === "seo_title") { const k = metaKey || metaKeyOf(o, field); return k && typeof o.meta?.[k] === "string" ? String(o.meta[k]) : null; }
+  return field === "title" ? (o.title?.raw ?? null) : field === "excerpt" ? (o.excerpt?.raw ?? null) : (typeof o.alt_text === "string" ? o.alt_text : null);
+};
+
+/** Which SEO plugins the site runs and whether their description and title fields are writable through the REST API. */
+export async function seoCompatibility(c: WpCredentials, t: WpTransport = pinnedTransport) {
+  const index = await wp(c, t, "GET", "/") as { namespaces?: string[] } | null;
+  const plugins = [...new Set((index?.namespaces || []).map(n => pluginNamespaces[n]).filter(Boolean))];
+  const sample = ([] as WpObject[]).concat(await wp(c, t, "GET", "/wp/v2/pages?context=edit&per_page=1") as WpObject[], await wp(c, t, "GET", "/wp/v2/posts?context=edit&per_page=1") as WpObject[]).find(Boolean);
+  const field = (f: "meta_description" | "seo_title") => {
+    const key = sample ? metaKeyOf(sample, f) : undefined;
+    if (key) return { writable: true, key, plugin: seoMetaKeys[f].find(k => k.key === key)!.plugin, reason: "Exposed through the WordPress REST API; VisTa changes it with the Editor's permissions and reads it back." };
+    return { writable: false, key: null, plugin: plugins[0] || null, reason: plugins.length ? plugins.join(", ") + " keeps this field outside the WordPress REST API on this site, so VisTa cannot change it safely. Change it in the plugin's panel, or have the site register the field for the REST API (show_in_rest)." : "No SEO plugin field is exposed. The theme may build this from the title, the excerpt or the content." };
+  };
+  return { plugins, metaDescription: field("meta_description"), seoTitle: field("seo_title"), sampled: Boolean(sample) };
+}
 
 /** Find the published page, post or image a URL refers to on the connected site. */
 export async function resolveTarget(c: WpCredentials, url: string, field: ChangeField, t: WpTransport = pinnedTransport): Promise<WpTarget> {
@@ -112,9 +139,10 @@ export async function resolveTarget(c: WpCredentials, url: string, field: Change
     const items = await wp(c, t, "GET", "/wp/v2/" + collection[kind] + "?context=edit&status=publish&slug=" + encodeURIComponent(slug)) as WpObject[];
     const item = (items || []).find(i => norm(i.link || "") === norm(url));
     if (!item?.id) continue;
-    const current = currentOf(item, field);
-    if (current === null) throw new CloudError("This " + kind + " has no " + fieldLabels[field].toLowerCase() + " in WordPress.", 400);
-    return { kind, id: item.id, link: item.link || url, field, current };
+    const metaKey = metaKeyOf(item, field);
+    const current = currentOf(item, field, metaKey);
+    if (current === null) throw new CloudError(field === "meta_description" || field === "seo_title" ? "The " + fieldLabels[field].toLowerCase() + " is not writable through the WordPress REST API on this site (check SEO plugin compatibility)." : "This " + kind + " has no " + fieldLabels[field].toLowerCase() + " in WordPress.", 400);
+    return { kind, id: item.id, link: item.link || url, field, current, ...(metaKey ? { metaKey } : {}) };
   }
   throw new CloudError("No published page or post on the connected site has this address.", 404);
 }
@@ -132,22 +160,24 @@ export function changeValue(field: ChangeField, value: unknown): string {
  * Apply one approved change: only if the value is still `expected` (what the approver saw), then read
  * back. Returns the previous and new value and whether WordPress now holds the new value.
  */
-export async function applyChange(c: WpCredentials, target: Pick<WpTarget, "kind" | "id" | "field">, value: string, expected: string, t: WpTransport = pinnedTransport): Promise<{ before: string; after: string; verified: boolean; link: string }> {
+export async function applyChange(c: WpCredentials, target: Pick<WpTarget, "kind" | "id" | "field" | "metaKey">, value: string, expected: string, t: WpTransport = pinnedTransport): Promise<{ before: string; after: string; verified: boolean; link: string }> {
   if (!(target.kind in collection) || !Number.isInteger(target.id) || target.id <= 0) throw new CloudError("This item cannot be changed.", 400);
   const path = "/wp/v2/" + collection[target.kind] + "/" + target.id;
   const now = await wp(c, t, "GET", path + "?context=edit") as WpObject;
-  const before = currentOf(now, target.field);
+  const meta = target.field === "meta_description" || target.field === "seo_title";
+  if (meta && !(target.metaKey && seoMetaKeys[target.field as "meta_description" | "seo_title"].some(k => k.key === target.metaKey))) throw new CloudError("This SEO field is not writable through the WordPress REST API.", 400);
+  const before = currentOf(now, target.field, target.metaKey);
   if (before === null) throw new CloudError("This item has no " + fieldLabels[target.field].toLowerCase() + ".", 400);
   if (before !== expected) throw new CloudError("The " + fieldLabels[target.field].toLowerCase() + " changed in WordPress since the preview. Preview again before approving.", 409);
-  await wp(c, t, "POST", path, { [target.field]: value });
+  await wp(c, t, "POST", path, meta ? { meta: { [target.metaKey!]: value } } : { [target.field]: value });
   const after = await wp(c, t, "GET", path + "?context=edit") as WpObject;
-  return { before, after: value, verified: currentOf(after, target.field) === value, link: now.link || now.source_url || "" };
+  return { before, after: value, verified: currentOf(after, target.field, target.metaKey) === value, link: now.link || now.source_url || "" };
 }
 
 /** The field's current value on a known item (for reconciliation after an interrupted change). */
-export async function currentValue(c: WpCredentials, kind: WpKind, id: number, field: ChangeField, t: WpTransport = pinnedTransport): Promise<string | null> {
+export async function currentValue(c: WpCredentials, kind: WpKind, id: number, field: ChangeField, t: WpTransport = pinnedTransport, metaKey?: string): Promise<string | null> {
   if (!(kind in collection) || !Number.isInteger(id) || id <= 0) throw new CloudError("This item cannot be checked.", 400);
-  return currentOf(await wp(c, t, "GET", "/wp/v2/" + collection[kind] + "/" + id + "?context=edit") as WpObject, field);
+  return currentOf(await wp(c, t, "GET", "/wp/v2/" + collection[kind] + "/" + id + "?context=edit") as WpObject, field, metaKey);
 }
 
 /** Revoke the Application Password in use (WordPress 5.6+ introspection), so disconnecting also cuts access at the site. */

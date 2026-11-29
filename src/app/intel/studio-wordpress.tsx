@@ -1,11 +1,12 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-type Field = 'title' | 'excerpt' | 'alt_text';
+type Field = 'title' | 'excerpt' | 'alt_text' | 'meta_description' | 'seo_title';
+type Compat = { plugins: string[]; metaDescription: { writable: boolean; plugin: string | null; reason: string }; seoTitle: { writable: boolean; plugin: string | null; reason: string } };
 type Preview = { target: { kind: string; id: number; link: string; field: Field; label: string }; before: string; after: string; unchanged: boolean; proposalHash: string };
 type Receipt = { id: string; action: string; target: string; request: { field?: string; before?: string; after?: string; revertOf?: string }; outcome: string; detail: string | null; executed_at: string; reversible: boolean };
 export type WpPage = { url: string; title: string; missingAlt: number };
-const labels: Record<Field, string> = { title: 'Title', excerpt: 'Excerpt', alt_text: 'Image alternative text' };
+const labels: Record<Field, string> = { title: 'Title', excerpt: 'Excerpt', alt_text: 'Image alternative text', meta_description: 'Meta description (SEO plugin)', seo_title: 'SEO title (SEO plugin)' };
 const path = (u: string) => { try { return new URL(u).pathname; } catch { return u; } };
 
 /** WordPress change flow (R1): connect a least-privilege account, preview, approve, verify and revert edits. */
@@ -17,6 +18,7 @@ export default function WordPressChanges({ organisationId, canManage, pages }: {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [message, setMessage] = useState('');
+  const [compat, setCompat] = useState<Compat | null>(null);
   const post = useCallback(async (body: Record<string, unknown>) => { const r = await fetch('/api/connections/wordpress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ organisationId, ...body }) }); const d = await r.json(); if (!r.ok) { const e = new Error(d.error || 'Request failed') as Error & { status?: number }; e.status = r.status; throw e; } return d; }, [organisationId]);
   const load = useCallback(async () => {
     if (!organisationId) return;
@@ -47,11 +49,13 @@ export default function WordPressChanges({ organisationId, canManage, pages }: {
       <div className="pulse-schedule"><span>Connected as {connection.account}</span>{canManage && <button className="link-button" onClick={async () => { if (!window.confirm('Disconnect WordPress? VisTa revokes its Application Password at the site.')) return; try { const d = await post({ action: 'disconnect' }); setMessage(d.revokedAtWordPress ? 'Disconnected and revoked at WordPress.' : 'Disconnected. Revoke the Application Password in WordPress if it is still listed.'); setReceipts([]); await load(); } catch (e) { setMessage((e as Error).message); } }}>Disconnect</button>}</div>
       {canManage && <>
         {(suggestions.length > 0 || imagePages.length > 0) && <ul className="graph-list">{suggestions.map(s => <li key={s.url}><button className="link-button" onClick={() => { setChange({ url: s.url, field: 'title', value: '' }); setPreview(null); }}>Fix the title of {path(s.url)}</button><small>{s.why} in this investigation</small></li>)}{imagePages.map(p => <li key={'img' + p.url}><span>{path(p.url)}</span><small>{p.missingAlt} image{p.missingAlt === 1 ? '' : 's'} without alternative text: enter each image&apos;s address with “Image alternative text”</small></li>)}</ul>}
+        <div className="pulse-schedule"><button className="link-button" onClick={async () => { try { setCompat(await post({ action: 'compatibility' })); } catch (e) { setMessage((e as Error).message); } }}>Check SEO plugin compatibility</button>{compat && <small>{compat.plugins.length ? 'Detected: ' + compat.plugins.join(', ') : 'No SEO plugin detected'} · meta description {compat.metaDescription.writable ? 'writable (' + compat.metaDescription.plugin + ')' : 'not writable'} · SEO title {compat.seoTitle.writable ? 'writable' : 'not writable'}</small>}</div>
+        {compat && (!compat.metaDescription.writable || !compat.seoTitle.writable) && <p className="rec-note">{!compat.metaDescription.writable ? compat.metaDescription.reason : compat.seoTitle.reason}</p>}
         <form className="rec-add" onSubmit={async e => { e.preventDefault(); try { setPreview(await post({ action: 'preview', ...change })); } catch (err) { setMessage((err as Error).message); } }}>
           <input value={change.url} onChange={e => { setChange({ ...change, url: e.target.value }); setPreview(null); }} placeholder="Page, post or image address on the site" aria-label="Address to change" list="vista-wp-pages"/>
           <datalist id="vista-wp-pages">{pages.slice(0, 200).map(p => <option key={p.url} value={p.url}/>)}</datalist>
           <select value={change.field} onChange={e => { setChange({ ...change, field: e.target.value as Field }); setPreview(null); }} aria-label="Field to change">{(Object.keys(labels) as Field[]).map(f => <option key={f} value={f}>{labels[f]}</option>)}</select>
-          <input value={change.value} onChange={e => { setChange({ ...change, value: e.target.value }); setPreview(null); }} placeholder={'New ' + labels[change.field].toLowerCase()} aria-label="New value" maxLength={change.field === 'excerpt' ? 600 : change.field === 'alt_text' ? 250 : 200}/>
+          <input value={change.value} onChange={e => { setChange({ ...change, value: e.target.value }); setPreview(null); }} placeholder={'New ' + labels[change.field].toLowerCase()} aria-label="New value" maxLength={change.field === 'excerpt' ? 600 : change.field === 'alt_text' ? 250 : change.field === 'meta_description' ? 320 : 200}/>
           <button className="ghost-button" disabled={!change.url.trim() || !change.value.trim()}>Preview</button></form>
         {preview && <div className="index-compare"><a href={preview.target.link} target="_blank" rel="noopener noreferrer nofollow" className="rec-value">{preview.target.link}</a><small><strong>Preview</strong> · {preview.target.kind} {preview.target.id} · {preview.target.label}</small><ul><li><strong>Now</strong><span>{preview.before || '(empty)'}</span><span aria-hidden="true">→</span><span>{preview.after}</span></li></ul>
           {preview.unchanged ? <p className="rec-note">WordPress already holds this value.</p> : <button className="ghost-button" onClick={() => apply({ action: 'apply', url: preview.target.link, field: preview.target.field, value: preview.after, expected: preview.before, proposalHash: preview.proposalHash }, 'Change the ' + preview.target.label.toLowerCase() + ' of ' + preview.target.link + ' to “' + preview.after + '”? This edits your live website and is recorded as an action receipt.')}>Approve and apply</button>}</div>}
