@@ -25,6 +25,7 @@ import type { ActionReceipt as Receipt } from "./receipts";
 import { searchMovers, storedTrends, syncSearchHistory } from "./search-history";
 import { executeApproved, proposalHash, reconcileAttempts, type Proposal } from "./attempts";
 import { interventionRow } from "./activation";
+import { leadProposal } from "./hubspot";
 import { captureBaseline, measureDue, recordExecution, scheduleAfterReport } from "./activation-store";
 
 const adminUrl = process.env.VISTA_TEST_DATABASE_URL || "";
@@ -390,6 +391,11 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
       const wp = await as(pool, service, "select vista_record_receipt($1, $2, $3, now(), 'wordpress', 'wordpress.page.title', 'https://a.example/about/', $4, 'succeeded', 'WordPress now holds the new title (read back).', true, 'Revert from this receipt') as id",
         [ids.orgA, ids.ownerA, randomUUID(), JSON.stringify({ site: "https://a.example", kind: "page", id: 7, field: "title", before: "About", after: "About A", revertOf: randomUUID() })]);
       assert.equal(typeof wp.rows[0].id, "string", "WordPress receipts keep the previous value for reverting");
+      // HubSpot proposals carry field names and keyed digests, never contact details: accepted by the constraints.
+      const lead = leadProposal({ email: "ada@example.org", firstName: "Ada", companyDomain: "example.org", taskSubject: "Call" }, randomBytes(32)).proposal;
+      const begun = await as(pool, service, "select * from vista_begin_attempt($1, $2, gen_random_uuid(), now(), $3, $4, $5, $6, $7)", [ids.orgA, ids.ownerA, proposalHash(lead), lead.provider, lead.action, lead.target, JSON.stringify(lead.request)]);
+      assert.equal(begun.rows[0].created, true);
+      assert.ok(!JSON.stringify((await pool.query("select request from vista_action_attempts where id = $1", [begun.rows[0].attempt_id])).rows[0].request).includes("ada@example.org"));
     });
 
     await t.test("search history: tenant-private rows written only by the server; movers and series under row-level security", async () => {
