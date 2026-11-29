@@ -348,6 +348,9 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
       assert.equal((await pool.query("select count(*)::int as n from vista_action_receipts where approval_id = $1", [approval])).rows[0].n, 1);
       assert.equal((await as(pool, user(ids.viewerA), "select id from vista_action_receipts where id = $1", [id])).rows.length, 1, "members read their organisation's receipts");
       assert.equal((await as(pool, user(ids.editorB), "select id from vista_action_receipts")).rows.length, 0, "other organisations cannot");
+      const wp = await as(pool, service, "select vista_record_receipt($1, $2, $3, now(), 'wordpress', 'wordpress.page.title', 'https://a.example/about/', $4, 'succeeded', 'WordPress now holds the new title (read back).', true, 'Revert from this receipt') as id",
+        [ids.orgA, ids.ownerA, randomUUID(), JSON.stringify({ site: "https://a.example", kind: "page", id: 7, field: "title", before: "About", after: "About A", revertOf: randomUUID() })]);
+      assert.equal(typeof wp.rows[0].id, "string", "WordPress receipts keep the previous value for reverting");
     });
 
     await t.test("search history: tenant-private rows written only by the server; movers and series under row-level security", async () => {

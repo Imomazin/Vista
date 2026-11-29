@@ -4,6 +4,7 @@
  */
 import { CloudError, provider } from "./cloud";
 import { credentialAad, refreshAccess, unseal, type OAuthConfig } from "./connections";
+import type { WpCredentials } from "./wordpress";
 import { serviceKey } from "./intel/spider";
 
 type Call = typeof provider;
@@ -25,4 +26,15 @@ export async function accessToken(cfg: OAuthConfig, organisationId: string, prov
   const refresh = unseal(row.secret, cfg.key, credentialAad(organisationId, prov));
   const token = await refreshAccess(cfg, refresh, fetcher);
   return { token: token.accessToken, property: row.property, account: row.account, scopes: row.scopes || [], refresh };
+}
+
+/** The organisation's WordPress credentials, unsealed in memory on the server only (service role). */
+export async function wordpressCredentials(sealKey: Buffer, organisationId: string, call: Call = provider): Promise<{ credentials: WpCredentials; account: string | null }> {
+  const key = serviceKey();
+  if (!key) throw new CloudError("Connections are not configured on this deployment.", 503);
+  const rows = await call("/rest/v1/vista_connections?select=secret,account&organisation_id=eq." + organisationId + "&provider=eq.wordpress", {}, key) as { secret: string; account: string | null }[] | null;
+  const row = rows?.[0];
+  if (!row) throw new CloudError("This organisation has not connected WordPress yet.", 404);
+  const credentials = JSON.parse(unseal(row.secret, sealKey, credentialAad(organisationId, "wordpress"))) as WpCredentials;
+  return { credentials, account: row.account };
 }
