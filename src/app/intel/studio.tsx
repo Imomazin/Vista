@@ -24,6 +24,7 @@ import RevenueCrm from './studio-crm';
 import CampaignStudio from './studio-campaigns';
 import SocialStudio from './studio-social';
 import ShopifyChanges from './studio-shopify';
+import Onboarding from './studio-onboarding';
 import GitHubRemediation from './studio-github';
 import VistaChart from './vista-chart';
 import './intel.css';
@@ -203,7 +204,7 @@ export default function Studio({ data, tab, onTab, goMeasurements }: { data: Wor
     {inv && !running && inv.job.status === 'partial' && tab !== 'cockpit' && tab !== 'portfolio' && !showBrief && <p className="partial-note" role="note"><AlertTriangle size={15}/><span><strong>Partially complete</strong> · {(inv.job.gaps || []).length} evidence {(inv.job.gaps || []).length === 1 ? 'gap' : 'gaps'}. This view covers the evidence collected; it is not a complete website audit.</span><button className="link-button" onClick={() => onTab('cockpit')}>Review gaps</button></p>}
     {tab === 'portfolio' && hasProjects ? Portfolio() : showBrief ? <>{entryModes}{entry === 'discovery' ? discoveryPanel : <BriefForm key={(project?.id || '') + (inv?.id || 'new') + String(newBrief) + (customBrief ? 'd' : '')} project={project} initial={customBrief || defaultBrief(project, newBrief || !inv ? undefined : inv.brief)} canSampleAi={session.owner} canConnect={session.owner} member={session.authenticated} capabilities={capabilities} busy={running} onStart={(b, ai) => start(b, ai, [], project || ensureProject(new URL(b.website).origin + '/'))}/>}</> :
       inv && analysis ? <>
-        {tab === 'cockpit' && <><Cockpit inv={inv} analysis={analysis} goTo={t => onTab(t as StudioTab)}/>{previous && charts.changeWaterfall(previous.index, analysis.index) && <section className="studio-section"><h3>Improvement since the previous investigation</h3><p className="section-note">Resolved findings: {previous.findings.filter(f => !analysis.findings.some(x => x.rule === f.rule)).length} · new findings: {analysis.findings.filter(f => !previous.findings.some(x => x.rule === f.rule)).length}</p><VistaChart spec={charts.changeWaterfall(previous.index, analysis.index)!} height={320}/></section>}</>}
+        {tab === 'cockpit' && <><Onboarding organisationId={session.authenticated ? session.organisationId : null} hasInvestigation={inv.job.stages.some(st => st.status === 'complete' || st.status === 'partial')} hasDiscovery={Boolean(inv.discovery)} valuePerClick={inv.settings?.valuePerClick ?? null} goTo={t => onTab(t as StudioTab)}/><Cockpit inv={inv} analysis={analysis} goTo={t => onTab(t as StudioTab)}/>{previous && charts.changeWaterfall(previous.index, analysis.index) && <section className="studio-section"><h3>Improvement since the previous investigation</h3><p className="section-note">Resolved findings: {previous.findings.filter(f => !analysis.findings.some(x => x.rule === f.rule)).length} · new findings: {analysis.findings.filter(f => !previous.findings.some(x => x.rule === f.rule)).length}</p><VistaChart spec={charts.changeWaterfall(previous.index, analysis.index)!} height={320}/></section>}</>}
         {tab === 'technical' && <Technical inv={inv} analysis={analysis}/>}
         {tab === 'content' && <Content inv={inv} analysis={analysis} projectId={inv.projectId}/>}
         {tab === 'authority' && <Authority inv={inv} analysis={analysis}/>}
