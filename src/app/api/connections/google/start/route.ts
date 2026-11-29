@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     const body = await readJson(request, 4096);
     const org = organisationId(body.organisationId);
     await membership(token, user.id, org, true);
-    const { url, cookie } = beginGoogleAuth(cfg, org, user.id);
+    const { url, cookie } = beginGoogleAuth(cfg, org, user.id, Date.now(), { write: body.write === true });
     const res = NextResponse.json({ url }, { headers: { "Cache-Control": "no-store" } });
     // SameSite=Lax so the cookie returns with Google's top-level redirect to the callback.
     res.cookies.set(oauthCookie, cookie, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 600 });

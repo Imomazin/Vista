@@ -10,7 +10,7 @@ const basisLabel: Record<Signal['basis'], string> = { observed: 'Observed', meas
 const changeLabel: Record<PageChange['kind'], string> = { status: 'HTTP status changed', noindex: 'No longer indexable', decay: 'Content shrank by 30% or more', removed: 'Not found in the latest crawl', title: 'Title changed', content: 'Content changed', added: 'Newly observed' };
 const short = (u: string) => { try { const x = new URL(u); return x.pathname === '/' ? x.hostname.replace(/^www\./, '') : x.pathname; } catch { return u; } };
 
-function Spark({ points }: { points: Signal['points'] }) {
+export function Spark({ points }: { points: Signal["points"] }) {
   if (points.length < 2) return null;
   const xs = points.map(p => p.value), min = Math.min(...xs), max = Math.max(...xs), span = max - min || 1;
   const d = points.map((p, i) => (i ? 'L' : 'M') + (i * 100 / (points.length - 1)).toFixed(1) + ',' + (28 - (p.value - min) / span * 24).toFixed(1)).join(' ');
