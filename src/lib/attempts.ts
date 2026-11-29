@@ -15,7 +15,7 @@ type Call = typeof provider;
 export type Outcome = "succeeded" | "failed" | "unverified";
 export type Proposal = { provider: string; action: string; target: string; request: Record<string, unknown> };
 export type Attempt = { attempt_id: string; attempt_status: "executing" | Outcome; receipt: string | null; created: boolean };
-export type OpenAttempt = { id: string; organisation_id: string; provider: string; action: string; target: string; request: Record<string, unknown>; created_at: string; reconcile_attempts: number };
+export type OpenAttempt = { id: string; organisation_id: string; approval_id: string; provider: string; action: string; target: string; request: Record<string, unknown>; created_at: string; reconcile_attempts: number };
 
 const stable = (v: unknown): string => Array.isArray(v) ? "[" + v.map(stable).join(",") + "]"
   : v && typeof v === "object" ? "{" + Object.keys(v as object).sort().map(k => JSON.stringify(k) + ":" + stable((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v ?? null);
@@ -77,7 +77,7 @@ export async function executeApproved<T extends { outcome: Outcome; detail: stri
 /** Attempts still executing after `minutes` (left by a failure after the provider acted), oldest first. */
 export async function openAttempts(minutes = 5, call: Call = provider, now = new Date()): Promise<OpenAttempt[]> {
   const before = new Date(now.getTime() - minutes * 60_000).toISOString();
-  const rows = await call("/rest/v1/vista_action_attempts?select=id,organisation_id,provider,action,target,request,created_at,reconcile_attempts&status=eq.executing&order=created_at.asc&limit=50", {}, key()) as OpenAttempt[] | null;
+  const rows = await call("/rest/v1/vista_action_attempts?select=id,organisation_id,approval_id,provider,action,target,request,created_at,reconcile_attempts&status=eq.executing&order=created_at.asc&limit=50", {}, key()) as OpenAttempt[] | null;
   return (rows || []).filter(r => r.created_at <= before);
 }
 

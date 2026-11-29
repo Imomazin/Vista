@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       ]);
       const conns = (wordpress || []) as { provider: string; property: string | null; scopes: string[] | null }[];
       const google = conns.find(c => c.provider === "google");
-      return NextResponse.json({ interventions: interventions || [], measurements: measurements || [], events: events || [], connections: { wordpress: conns.some(c => c.provider === "wordpress"), searchConsole: google?.property || null, googleWrite: Boolean(google?.scopes?.includes("https://www.googleapis.com/auth/webmasters")), hubspot: conns.some(c => c.provider === "hubspot") }, canManage: manage }, { headers });
+      return NextResponse.json({ interventions: interventions || [], measurements: measurements || [], events: events || [], connections: { wordpress: conns.some(c => c.provider === "wordpress"), searchConsole: google?.property || null, googleWrite: Boolean(google?.scopes?.includes("https://www.googleapis.com/auth/webmasters")), hubspot: conns.some(c => c.provider === "hubspot"), github: Boolean(conns.find(c => c.provider === "github")?.property) }, canManage: manage }, { headers });
     }
     if (!manage) throw new CloudError("Only owners and editors can plan interventions.", 403);
     if (body.action === "create") {

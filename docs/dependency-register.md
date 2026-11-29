@@ -69,6 +69,17 @@ A configured credential is not proof of provider access: only a passing smoke te
 | Environment variables | `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET` (Vercel, Production, sensitive); needs `VISTA_SUPABASE_SERVICE_ROLE_KEY` and migration 12 (`attempts.sql`) for writes |
 | Smoke test | Scenario B in [provider-setup.md](provider-setup.md): connect, then record a synthetic lead with company and task, repeat with no duplicates, create a deal, move its stage, check the receipts, and disconnect with revocation |
 
+## GitHub App (repository remediation)
+
+| Item | Value |
+|---|---|
+| Status | Implemented and fixture-tested; **blocked** on the GitHub App registration and an owned repository |
+| Account | A GitHub App owned by the VisTa owner, installed on an owned (staging) website repository |
+| Callback and Setup URL (implemented, exact) | `https://vista.ambidexters.com/api/connections/github/callback`, with **Request user authorization during installation** turned on |
+| Permissions | Contents RW, Pull requests RW, Checks R, Deployments R, Commit statuses R, Metadata R |
+| Environment variables | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` (Vercel, sensitive) |
+| Smoke test | The GitHub smoke test in [provider-setup.md](provider-setup.md): install, preview, open a pull request (the default branch is unchanged), merge in GitHub, then check status (merged, checks, production deployment verified) |
+
 ## Other configured services (existing)
 
 | Service | Environment variables | Notes |
@@ -80,4 +91,4 @@ A configured credential is not proof of provider access: only a passing smoke te
 
 ## Not requested yet (not implemented)
 
-Google Ads, Meta, LinkedIn, Microsoft Advertising, TikTok, YouTube publishing (R3–R4), GitHub App remediation and Stripe (R5). Their setup contracts are in [provider-setup.md](provider-setup.md). Callback URIs will be listed here once each callback is built. No credentials should be created for them before then.
+Google Ads, Meta, LinkedIn, Microsoft Advertising, TikTok, YouTube publishing (R3–R4), and Stripe (R5). Their setup contracts are in [provider-setup.md](provider-setup.md). Callback URIs will be listed here once each callback is built. No credentials should be created for them before then.

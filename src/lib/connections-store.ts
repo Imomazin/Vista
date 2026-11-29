@@ -52,3 +52,14 @@ export async function hubspotAccess(cfg: HubSpotConfig, organisationId: string, 
   if (t.refreshToken !== refresh) await storeConnection({ organisationId, provider: "hubspot", account: row.account || "", scopes: row.scopes || [], sealed: seal(t.refreshToken, cfg.key, credentialAad(organisationId, "hubspot")), userId: row.connected_by }, call);
   return { h: hubspotCaller(t.accessToken, fetcher), scopes: row.scopes || [], account: row.account, refresh: t.refreshToken };
 }
+
+/** The organisation's GitHub App installation and selected repository (service role; the installation ID is sealed). */
+export async function githubInstallation(sealKey: Buffer, organisationId: string, call: Call = provider) {
+  const key = serviceKey();
+  if (!key) throw new CloudError("Connections are not configured on this deployment.", 503);
+  const rows = await call("/rest/v1/vista_connections?select=secret,account,property&organisation_id=eq." + organisationId + "&provider=eq.github", {}, key) as { secret: string; account: string | null; property: string | null }[] | null;
+  const row = rows?.[0];
+  if (!row) throw new CloudError("This organisation has not connected GitHub yet.", 404);
+  const { installationId } = JSON.parse(unseal(row.secret, sealKey, credentialAad(organisationId, "github"))) as { installationId: string };
+  return { installationId, account: row.account, repo: row.property };
+}

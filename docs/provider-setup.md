@@ -59,6 +59,21 @@ Refresh tokens are sealed with AES-256-GCM, bound to the organisation and provid
 | Expected cost | No API fee. Available objects and limits depend on the customer's HubSpot plan; VisTa reports plan or permission refusals as errors |
 | Smoke test (Scenario B) | In a HubSpot developer test account: 1. Connect; the manifest lists the granted capabilities. 2. Record a synthetic lead (a test email at a domain you own), with a company and a task, and check each record in HubSpot. 3. Repeat it: nothing new is created. 4. Create a deal in a test pipeline, then move its stage. 5. Reload the receipts: IDs are present and contact details absent. 6. Disconnect: `revokedAtHubSpot: true` |
 
+## GitHub: website remediation through pull requests (implemented)
+
+| Item | Contract |
+|---|---|
+| Official setup | [Register a GitHub App](https://docs.github.com/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) (free), owned by the VisTa owner's account |
+| Permissions (repository) | Contents: read and write. Pull requests: read and write. Checks: read. Deployments: read. Commit statuses: read. Metadata: read (mandatory). Nothing else |
+| User authorisation | Turn on **Request user authorization (OAuth) during installation**. VisTa uses the installing user's code only to confirm, with `GET /user/installations`, that the installation belongs to them, then revokes that user token at once |
+| Callback URL (implemented, exact) | `https://vista.ambidexters.com/api/connections/github/callback`, also used as the Setup URL. Webhooks: not required (turn off) |
+| Environment variables | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY` (the app's PEM private key; Vercel, sensitive). Also needs `VISTA_TOKEN_ENCRYPTION_KEY` (set), `VISTA_SUPABASE_SERVICE_ROLE_KEY` and `attempts.sql` |
+| What VisTa does | 1. Install on the client's own repository, then choose it. 2. **Preview:** exact-text discovery on the default branch, in at most 150 text files (skipping `node_modules`, builds and binaries), with line-by-line before and after. 3. **Bounded change:** at most 10 files and 50 replacements. 4. **Approve:** one commit on a new `vista/<rule>-<id>` branch and a pull request against the default branch, only if the branch and every file are unchanged since the preview. The pull request and changed content are read back. 5. **Follow:** merge state, check runs and deployment statuses are read from GitHub. A linked Activation intervention counts as executed only once the pull request is merged. |
+| Never | Writes to the default branch, merges, force-pushes, changes settings or workflows, or uninstalls the app. Rollback is through GitHub: close the pull request, or revert the merge |
+| Tokens | The app JWT lives at most 10 minutes. Installation tokens last one hour, are narrowed to the selected repository, and are never stored; only the installation ID is kept, sealed per organisation |
+| Expected cost | None (GitHub Apps and API access are free; Actions minutes and preview deployments follow the repository's own plan) |
+| Smoke test (owned repository only) | On an owned staging repository: 1. Install and choose the repository. 2. Preview a title change found by an investigation. 3. Approve: a pull request opens from `vista/…`, and the default branch is unchanged. 4. Let the checks and Vercel preview run, then merge in GitHub. 5. **Check status:** merged, checks passed, production deployment verified; a linked intervention becomes executed and starts measuring. 6. Re-run the investigation to confirm the fix on the live page |
+
 ## Planned providers (callbacks not yet implemented)
 
 | Provider | Release | Official setup | App type and access | Scopes or permissions (planned, read-only first) | Eligibility, test accounts and cost |
@@ -70,5 +85,4 @@ Refresh tokens are sealed with AES-256-GCM, bound to the organisation and provid
 | TikTok | R4 | [TikTok API for Business](https://business-api.tiktok.com/) | Marketing API developer app | Ads management and reporting scopes granted at app approval | App approval; no API fee |
 | YouTube | R4 | [YouTube Data API](https://developers.google.com/youtube/v3) | Google Cloud OAuth client (as above) | `https://www.googleapis.com/auth/youtube.readonly` (uploads need `youtube.upload` and an audit) | Free within quota |
 | Shopify | R1–R2 | [Shopify Partners](https://www.shopify.com/partners) | App in the Partner Dashboard (OAuth) or a store's custom app | `read_products`, `read_content`; `write_content` only for approved remediation | Free development store for testing |
-| GitHub | R1 | [GitHub Apps](https://docs.github.com/apps) | GitHub App installed on the target repository | `contents: write`, `pull_requests: write` (pull requests only, never direct pushes to the default branch) | Free |
 | Stripe | R5 | [Stripe Dashboard](https://dashboard.stripe.com/) | Test-mode keys and a webhook endpoint | Products, prices, subscriptions, usage records | Test mode is free; live mode charges per transaction and requires owner approval |
