@@ -1,5 +1,6 @@
 -- Read-only check after applying index.sql, spider.sql, connections.sql, receipts.sql (Issue #46) and
--- connections-analytics.sql.
+-- connections-analytics.sql, and search-history.sql. 13 checks: the last is false (not an error) until
+-- search-history.sql is applied.
 -- Run it in the Supabase SQL editor: every row must show ok = true. It reads only the catalogue and
 -- changes nothing. The same script runs in src/lib/database.test.ts against both validation databases.
 with checks(check_name, ok) as (values
@@ -41,6 +42,14 @@ with checks(check_name, ok) as (values
   has_column_privilege('authenticated', 'public.vista_connections', 'analytics_property', 'select') and has_function_privilege('authenticated', 'public.vista_select_analytics_property(uuid,text)', 'execute')
     and not has_function_privilege('anon', 'public.vista_select_analytics_property(uuid,text)', 'execute')
     and not has_function_privilege('authenticated', 'public.vista_store_connection(uuid,text,text,text[],text,uuid)', 'execute')
-    and has_function_privilege('service_role', 'public.vista_store_connection(uuid,text,text,text[],text,uuid)', 'execute'))
+    and has_function_privilege('service_role', 'public.vista_store_connection(uuid,text,text,text[],text,uuid)', 'execute')),
+ ('search history (search-history.sql): tenant-private, written only by the service role, read with the caller''s rights',
+  case when to_regclass('public.vista_search_history') is null or to_regclass('public.vista_search_history_sync') is null
+    or to_regprocedure('public.vista_search_movers(uuid,text,integer,integer,integer)') is null or to_regprocedure('public.vista_search_history_retention()') is null then false
+  else (select count(*) = 2 and bool_and(relrowsecurity) from pg_class where relnamespace = 'public'::regnamespace and relname in ('vista_search_history', 'vista_search_history_sync'))
+    and not has_table_privilege('authenticated', 'public.vista_search_history', 'insert,update,delete') and not has_table_privilege('anon', 'public.vista_search_history', 'select')
+    and has_table_privilege('service_role', 'public.vista_search_history', 'insert') and has_table_privilege('service_role', 'public.vista_search_history', 'update')
+    and not (select prosecdef from pg_proc where oid = to_regprocedure('public.vista_search_movers(uuid,text,integer,integer,integer)'))
+    and not has_function_privilege('authenticated', to_regprocedure('public.vista_search_history_retention()'), 'execute') end)
 )
 select check_name, coalesce(ok, false) as ok from checks;

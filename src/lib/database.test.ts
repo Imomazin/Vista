@@ -20,13 +20,14 @@ import { accessToken, storeConnection } from "./connections-store";
 import { analysePage } from "./intel/page";
 import { runSpider } from "./intel/spider";
 import { findReceipt, recordReceipt } from "./receipts";
-import type { Receipt } from "./search-console";
+import type { GoogleCall, Receipt } from "./search-console";
+import { searchMovers, storedTrends, syncSearchHistory } from "./search-history";
 
 const adminUrl = process.env.VISTA_TEST_DATABASE_URL || "";
 const skip = adminUrl ? false : "set VISTA_TEST_DATABASE_URL (scripts/validate-database.sh starts an isolated PostgreSQL)";
 /** Production order: the four already applied, then the four new migrations. */
 export const existingMigrations = ["foundation.sql", "jobs.sql", "ai-exposure.sql", "google-reports.sql"];
-export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql"];
+export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql"];
 const sqlFile = (name: string) => readFile(new URL("../../database/" + name, import.meta.url), "utf8");
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -104,7 +105,8 @@ function restAdapter(pool: pg.Pool, tokens: Record<string, Who>) {
     if ((init.method || "GET") === "GET") {
       const cols = (u.searchParams.get("select") || "*").split(",").map(c => c === "*" ? c : ident(c));
       const filters = [...u.searchParams].filter(([k]) => !["select", "order", "limit"].includes(k)).map(([k, v]) => { assert.ok(v.startsWith("eq.")); return [ident(k), v.slice(3)]; });
-      return (await as(pool, who, `select ${cols.join(", ")} from public.${table}` + (filters.length ? " where " + filters.map(([k], i) => k + " = $" + (i + 1)).join(" and ") : ""), filters.map(f => f[1]))).rows;
+      // Rows are serialised to JSON as PostgREST does (dates as strings, numerics as numbers).
+      return (await as(pool, who, `select to_jsonb(x) as v from (select ${cols.join(", ")} from public.${table}` + (filters.length ? " where " + filters.map(([k], i) => k + " = $" + (i + 1)).join(" and ") : "") + ") x", filters.map(f => f[1]))).rows.map(r => r.v);
     }
     const rows = (Array.isArray(body) ? body : [body]) as Record<string, unknown>[], cols = Object.keys(rows[0]).map(ident);
     const conflict = u.searchParams.get("on_conflict"), prefer = new Headers(init.headers).get("prefer") || "";
@@ -123,7 +125,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
   const reset = () => pool.query("delete from vista_spider_queue; delete from vista_spider_hosts; delete from vista_spider_schedules;");
   const hostsReady = () => pool.query("update vista_spider_hosts set last_fetch = now() - interval '1 hour'");
   try {
-    await t.test("all nine migrations apply in production order; every new table has row-level security", async () => {
+    await t.test("all ten migrations apply in production order; every new table has row-level security", async () => {
       const r = await pool.query("select c.relname, c.relrowsecurity from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname = any($1) order by 1", [["vista_index_pages", "vista_index_observations", "vista_index_watches", "vista_spider_queue", "vista_spider_hosts", "vista_spider_schedules", "vista_connections", "vista_action_receipts"]]);
       assert.equal(r.rows.length, 8);
       assert.ok(r.rows.every(x => x.relrowsecurity), "RLS enabled on " + r.rows.filter(x => !x.relrowsecurity).map(x => x.relname));
@@ -131,7 +133,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
 
     await t.test("the read-only post-application check (database/verify-new-migrations.sql) reports every check as passed", async () => {
       const rows = (await pool.query(await sqlFile("verify-new-migrations.sql"))).rows as { check_name: string; ok: boolean }[];
-      assert.equal(rows.length, 12);
+      assert.equal(rows.length, 13);
       assert.deepEqual(rows.filter(r => !r.ok).map(r => r.check_name), []);
     });
 
@@ -346,6 +348,40 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
       assert.equal((await pool.query("select count(*)::int as n from vista_action_receipts where approval_id = $1", [approval])).rows[0].n, 1);
       assert.equal((await as(pool, user(ids.viewerA), "select id from vista_action_receipts where id = $1", [id])).rows.length, 1, "members read their organisation's receipts");
       assert.equal((await as(pool, user(ids.editorB), "select id from vista_action_receipts")).rows.length, 0, "other organisations cannot");
+    });
+
+    await t.test("search history: tenant-private rows written only by the server; movers and series under row-level security", async () => {
+      const prop = "sc-domain:shop.example", now = new Date("2026-11-29T10:00:00Z");
+      const env = { ...process.env };
+      process.env.VISTA_SUPABASE_SERVICE_ROLE_KEY = "service-token";
+      const call = restAdapter(pool, { "service-token": service, ["user:" + ids.viewerA]: user(ids.viewerA), ["user:" + ids.editorB]: user(ids.editorB) });
+      try {
+        // "ibms portfolio" moves from position 9 to 4 in the latest stored week; "lab training" holds at 6.
+        const g: GoogleCall = async (_u, init) => {
+          const recent = String(JSON.parse(String(init?.body)).startDate) >= "2026-11-20";
+          return { rows: [{ keys: ["ibms portfolio"], clicks: recent ? 5 : 1, impressions: 100, ctr: recent ? 0.05 : 0.01, position: recent ? 4 : 9 }, { keys: ["lab training"], clicks: 2, impressions: 50, ctr: 0.04, position: 6 }] };
+        };
+        const first = await syncSearchHistory({ g, organisationId: ids.orgA, property: prop, call, now, backfillDays: 35 });
+        assert.deepEqual([first.from, first.through, first.days, first.rows, first.remaining], ["2026-10-23", "2026-11-22", 31, 62, 4]);
+        const second = await syncSearchHistory({ g, organisationId: ids.orgA, property: prop, call, now, backfillDays: 35 });
+        assert.deepEqual([second.from, second.through, second.upToDate], ["2026-11-20", "2026-11-26", true], "continues with a three-day overlap");
+        assert.equal((await pool.query("select count(*)::int as n from vista_search_history where organisation_id = $1", [ids.orgA])).rows[0].n, 70, "upserts never duplicate a day");
+        const movers = await searchMovers("user:" + ids.viewerA, ids.orgA, prop, call);
+        assert.deepEqual(movers.map(m => [m.query, Number(m.impressions), m.recent_position, m.base_position, m.change, m.recent_days_observed, m.base_days_observed]), [["ibms portfolio", 3500, 4, 9, -5, 7, 28], ["lab training", 1750, 6, 6, 0, 7, 28]]);
+        assert.deepEqual(await searchMovers("user:" + ids.editorB, ids.orgA, prop, call), [], "another organisation sees nothing (caller's rights)");
+        await assert.rejects(searchMovers("", ids.orgA, prop, call), (e: { code?: string }) => e.code === "42501", "anonymous visitors cannot call it");
+        const trends = await storedTrends("user:" + ids.viewerA, ids.orgA, prop, ["ibms portfolio", "lab training"], 30, call, now);
+        assert.equal(trends.since, "2026-10-30");
+        assert.deepEqual(trends.trends.map(t => t.points.length), [28, 28]);
+        assert.equal(trends.trends[0].signal.basis, "measured"); assert.equal(trends.trends[0].signal.direction, "better");
+        assert.deepEqual((await storedTrends("user:" + ids.editorB, ids.orgA, prop, ["ibms portfolio"], 30, call, now)).trends[0].points, []);
+        for (const sql of ["insert into vista_search_history(organisation_id, property, day, query, clicks, impressions, ctr, position) values ('" + ids.orgA + "', 'p', current_date, 'q', 1, 1, 0.5, 2)", "update vista_search_history set position = 1", "delete from vista_search_history", "update vista_search_history_sync set synced_through = null", "select vista_search_history_retention()"])
+          await rejects(as(pool, user(ids.ownerA), sql), "42501", "owner session: " + sql.slice(0, 40));
+        await rejects(as(pool, anon, "select * from vista_search_history"), "42501", "anon: search history");
+        assert.equal((await as(pool, user(ids.editorB), "select * from vista_search_history_sync")).rows.length, 0);
+        assert.equal((await as(pool, user(ids.viewerA), "select synced_through::text as d from vista_search_history_sync")).rows[0].d, "2026-11-26");
+        assert.equal(typeof (await as(pool, service, "select vista_search_history_retention() as n")).rows[0].n, "number");
+      } finally { process.env = env; }
     });
 
     await t.test("server code end to end through a PostgREST-equivalent adapter: worker, connection store and receipts", async () => {

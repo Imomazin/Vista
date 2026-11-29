@@ -1,6 +1,12 @@
 # Database migrations: order, validation and production application
 
-This page covers the migrations that production Supabase does not have yet. Four of them (`index.sql`, `spider.sql`, `connections.sql`, `receipts.sql`) were corrected and validated for [Issue #46](https://github.com/imomazin/vista/issues/46). The fifth, `connections-analytics.sql`, is an additive migration for GA4 tenant reports. Validation used isolated PostgreSQL only, with no paid resources.
+This page covers VisTa's database migrations: their order, how they are validated and how they reach production.
+
+- **Issue #46.** Four migrations (`index.sql`, `spider.sql`, `connections.sql`, `receipts.sql`) were corrected and validated for [Issue #46](https://github.com/imomazin/vista/issues/46).
+- **Additive.** `connections-analytics.sql` (GA4 tenant reports) and `search-history.sql` (stored Search Console history and rank tracking) add new objects only.
+- **Production state.** Migrations 5–9 were applied to production on 29 November 2026. `verify-new-migrations.sql` returned 12 of 12 checks with `ok = true`. **Do not apply them again.** Only `search-history.sql` is new.
+
+Validation uses isolated PostgreSQL only, with no paid resources.
 
 ## Exact order
 
@@ -10,12 +16,13 @@ This page covers the migrations that production Supabase does not have yet. Four
 | 2 | `database/jobs.sql` | Applied | 1 |
 | 3 | `database/ai-exposure.sql` | Applied | 1 |
 | 4 | `database/google-reports.sql` | Applied | 1 |
-| 5 | `database/index.sql` | **Not applied** | 1 |
-| 6 | `database/spider.sql` | **Not applied** | 1, 5 |
-| 7 | `database/connections.sql` | **Not applied** | 1 |
-| 8 | `database/receipts.sql` | **Not applied** | 1 |
-| 9 | `database/connections-analytics.sql` | **Not applied** | 7 |
-| check | `database/verify-new-migrations.sql` | Read-only | 5–9 |
+| 5 | `database/index.sql` | Applied and verified (29 Nov 2026) | 1 |
+| 6 | `database/spider.sql` | Applied and verified (29 Nov 2026) | 1, 5 |
+| 7 | `database/connections.sql` | Applied and verified (29 Nov 2026) | 1 |
+| 8 | `database/receipts.sql` | Applied and verified (29 Nov 2026) | 1 |
+| 9 | `database/connections-analytics.sql` | Applied and verified (29 Nov 2026) | 7 |
+| 10 | `database/search-history.sql` | **Not applied** | 1 |
+| check | `database/verify-new-migrations.sql` | Read-only, 13 checks. On production today: 12 true and the search-history check false (not an error) until 10 is applied; then 13/13 | 5–10 |
 
 Each migration runs in one transaction (`begin … commit`). It either applies completely or not at all. Each one creates only new objects, so it changes nothing that already exists.
 
@@ -70,12 +77,12 @@ The suite builds two throwaway databases:
 - **strict:** no default privileges, so only the migrations' explicit grants count;
 - **supabase:** Supabase's default privileges, which grant everything to `anon`, `authenticated` and `service_role`, so the migrations' revocations must close them.
 
-Both databases get `database/test/supabase-shim.sql`, which provides the Supabase roles, `auth.users` and `auth.uid()` from the request JWT claims. Then all nine migrations are applied in the order above. The same twelve checks run against both:
+Both databases get `database/test/supabase-shim.sql`, which provides the Supabase roles, `auth.users` and `auth.uid()` from the request JWT claims. Then all ten migrations are applied in the order above. The same checks run against both:
 
 | Check | Result on PostgreSQL 16.15 (29 Nov 2026) |
 |---|---|
-| All nine migrations apply in order; RLS on every new table | Pass (both modes) |
-| `verify-new-migrations.sql` reports all 12 checks as passed | Pass |
+| All ten migrations apply in order; RLS on every new table | Pass (both modes) |
+| `verify-new-migrations.sql` reports all 13 checks as passed | Pass |
 | Previous claim design fails with SQLSTATE 0A000 | Reproduced |
 | One job per host, highest priority first, crawl delay (including a 600-second delay), one lease in flight per host, batch clamped to 1–10 | Pass |
 | Expired leases reclaimed and fenced, back-off of `attempts × 300` seconds, third attempt final, a job completes once | Pass |
@@ -85,6 +92,7 @@ Both databases get `database/test/supabase-shim.sql`, which provides the Supabas
 | The service role can do what the server needs (index upserts with the sequence, retention, secrets, receipts read), but cannot insert, update or delete receipts directly or alter connections | Pass (both modes) |
 | Receipts: viewers, other organisations and non-members cannot approve; stale or future approvals refused; credential or contact keys refused, even nested; idempotent per approval; reuse for a different action refused; email and token redacted; members read only their own organisation's receipts | Pass |
 | GA4 property selection (`connections-analytics.sql`): only owners and editors of the organisation; only `properties/<digits>`; members read the selection; reconnecting clears both selections; the replaced store function stays server-only | Pass (both modes) |
+| Search history (`search-history.sql`). The server sync stores 35 days with a three-day overlap and no duplicate days. Movers return the impression-weighted average position for the latest 7 days against the 28 before them: position 9 → 4 gives a change of −5. Another organisation and anonymous callers get nothing, because the functions run with the caller's rights under RLS. Members cannot insert, update or delete rows or run retention | Pass (both modes) |
 | End to end (see the note below): the schedule upsert with the editor's session, then `runSpider`. Result: 3 scheduled, 3 claimed, 2 done, 1 failed and queued for retry, 1 observation, 1 noindex page withheld, nothing due on the next run. Also: `storeConnection` and `accessToken` with the service role; members cannot read the secret; `recordReceipt` and `findReceipt` work; browser sessions cannot write receipts | Pass (both modes) |
 
 **About the end-to-end check.** It runs VisTa's server code (`runSpider`, `storeConnection`, `accessToken`, `recordReceipt` and `findReceipt`) against the database through a PostgREST-equivalent adapter that reproduces PostgREST's behaviour:
@@ -98,11 +106,11 @@ It is not PostgREST itself, so the Supabase API path is confirmed by the product
 
 ## Applying to production
 
-Do these steps in order. Until step 6, nothing turns on scheduled monitoring.
+Steps 2 and 3 are done for migrations 5–9: they were applied on 29 November 2026 and verified 12/12. Do not run them again. Until step 6, nothing turns on scheduled monitoring.
 
 1. **Optional preview.** Supabase branching is a paid feature and is not used. The isolated validation above replaces it.
-2. **Apply the migrations.** In the Supabase SQL editor, run `index.sql`, `spider.sql`, `connections.sql`, `receipts.sql` and `connections-analytics.sql`, one at a time, in that order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error.
-3. **Verify.** Run `database/verify-new-migrations.sql`. All 12 rows must show `ok = true`.
+2. **Apply the migrations** (done for 5–9). In the Supabase SQL editor, run each new migration once, in order. Each must end with `COMMIT`. If one fails, it rolls back by itself: stop and report the error. Only `search-history.sql` remains.
+3. **Verify.** Run `database/verify-new-migrations.sql`. After `search-history.sql`, all 13 rows must show `ok = true`.
 4. **Check the service role key.** Confirm that `VISTA_SUPABASE_SERVICE_ROLE_KEY` is set in Vercel (Production). `CRON_SECRET` and `VISTA_TOKEN_ENCRYPTION_KEY` are already set.
 5. **Connection smoke test.** This needs the Google OAuth client. Follow the R1 smoke test in [provider-setup.md](provider-setup.md): connect, choose a property, then disconnect. A sitemap submission must return a receipt with an approval ID, and submitting the same confirmation again must return `replayed: true`.
 6. **Worker smoke test.** This turns scheduled monitoring on:
@@ -123,6 +131,8 @@ The new migrations only add objects. Before any data matters, run this to undo t
 
 ```sql
 begin;
+drop function if exists public.vista_search_movers(uuid, text, integer, integer, integer), public.vista_search_series(uuid, text, text[], date), public.vista_search_history_retention();
+drop table if exists public.vista_search_history_sync, public.vista_search_history;
 drop function if exists public.vista_select_analytics_property(uuid, text);
 drop function if exists public.vista_record_receipt(uuid, uuid, uuid, timestamptz, text, text, text, jsonb, text, text, boolean, text), public.vista_redact(text);
 drop table if exists public.vista_action_receipts;
