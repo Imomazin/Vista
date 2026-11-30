@@ -4,7 +4,7 @@ type Call=typeof provider;
 export const invitationsEnabled=(env:Record<string,string|undefined>=process.env)=>env.VISTA_CUSTOMER_INVITATIONS_ENABLED==="1";
 export function invitationEmail(value:unknown){
  const email=typeof value==="string"?value.trim().toLowerCase():"";
- if(email.length>254||!/^\S+@[^\s@]+\.\S+$/.test(email)||email.split("@").length!==2)throw new CloudError("Enter a valid customer email.");
+ if(email.length>254||!/^[a-z0-9.!#$%&\x27*+\/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(email))throw new CloudError("Enter a valid customer email.");
  return email;
 }
 function key(){const value=serviceKey();if(!value)throw new CloudError("Customer provisioning is not configured.",503);return value;}
@@ -31,6 +31,7 @@ export async function registerInvitation(input:unknown,actor:string,call:Call=pr
  const name=typeof v.name==="string"?v.name.trim():"";
  if(!name||name.length>160)throw new CloudError("Enter a valid organisation name.");
  // No upsert: existing, expired, revoked or claimed invitations cannot be silently replaced.
- await call("/rest/v1/vista_customer_invitations",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({email,organisation_name:name,invited_by:organisationId(actor)})},key());
+ const created=await call("/rest/v1/vista_customer_invitations",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({email,organisation_name:name,invited_by:organisationId(actor)})},key());
+ if(!Array.isArray(created)||created.length!==1||created[0].email!==email)throw new CloudError("Invitation could not be confirmed.",502);
  return {created:true,loginUrl:"https://vista.ambidexters.com/login",expiresInDays:7};
 }
