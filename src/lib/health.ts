@@ -28,6 +28,8 @@ export const capabilities: Capability[] = [
   { id: "pagespeed", label: "PageSpeed Insights", engines: [3], needs: { env: ["PAGESPEED_API_KEY"] } },
   { id: "google-ads", label: "Google Ads connection and paused campaigns", engines: [2], needs: { env: ["GOOGLE_ADS_DEVELOPER_TOKEN"], built: false }, note: "Adapter fixture-tested; account connection not built yet." },
   { id: "meta-ads", label: "Meta Ads connection and paused campaigns", engines: [2], needs: { env: ["META_APP_ID", "META_APP_SECRET"], built: false }, note: "Adapter fixture-tested; account connection not built yet." },
+  { id: "stripe-test-checkout", label: "Stripe sandbox checkout and signed event verification", engines: [7], needs: { env: ["VISTA_STRIPE_TEST_SECRET_KEY", "VISTA_STRIPE_TEST_WEBHOOK_SECRET", "VISTA_PROVIDER_ORGANISATION_ID"], flag: "VISTA_STRIPE_TEST_ENABLED" }, note: "Operator-only, test mode. No real payments or plan changes." },
+  { id: "stripe-live-billing", label: "Stripe live billing and subscription entitlements", engines: [7], needs: { built: false }, note: "Pending approved prices, terms, tax settings, webhook reconciliation and entitlement enforcement." },
   { id: "social-publishing", label: "Social publishing (LinkedIn, Facebook, Instagram)", engines: [4, 6], needs: { built: false }, note: "Drafting and approval exist; publishing not built yet." },
 ];
 
