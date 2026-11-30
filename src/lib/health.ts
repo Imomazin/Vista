@@ -10,6 +10,7 @@ import { serviceKey } from "./intel/spider";
 export type Requirement = { env?: string[]; anyEnv?: string[][]; tables?: string[]; flag?: string; flagValue?: string; built?: boolean };
 export type Capability = { id: string; label: string; engines: number[]; needs: Requirement; note?: string };
 export const capabilities: Capability[] = [
+  { id: "customer-invitations", label: "Controlled founding customer onboarding", engines: [7], needs: { env: ["VISTA_SUPABASE_SERVICE_ROLE_KEY", "VISTA_PROVIDER_ORGANISATION_ID"], tables: ["vista_customer_invitations"], flag: "VISTA_CUSTOMER_INVITATIONS_ENABLED" }, note: "Seven-day owner-approved invitations; no unrestricted signup or paid entitlement." },
   { id: "workspace", label: "Organisation workspaces (sign-in, projects, members)", engines: [7], needs: { env: ["VISTA_SUPABASE_URL", "VISTA_SUPABASE_ANON_KEY"] } },
   { id: "server", label: "Server-side records (service role)", engines: [7], needs: { env: ["VISTA_SUPABASE_SERVICE_ROLE_KEY"] } },
   { id: "sealing", label: "Encrypted credential storage", engines: [7], needs: { env: ["VISTA_TOKEN_ENCRYPTION_KEY", "VISTA_SUPABASE_SERVICE_ROLE_KEY"], tables: ["vista_connections"] } },

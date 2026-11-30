@@ -1,4 +1,5 @@
 import {requestLimit} from '@/lib/rate-limit';
+import {canCreateInvitedAccount,claimInvitedAccount} from '@/lib/customer-invitations';
 import {NextResponse} from 'next/server';
 import {cloudConfig,CloudError,requireSameOrigin,readJson,provider,authenticated,sessionCookie} from '@/lib/cloud';
 export const dynamic='force-dynamic';
@@ -6,7 +7,7 @@ function error(e:unknown){return NextResponse.json({error:e instanceof CloudErro
 async function requireOrganisationMembership(token:string,userId:unknown){
  if(typeof userId!=='string'||!userId)throw new CloudError('A verified account is required.',401);
  const memberships=await provider('/rest/v1/vista_memberships?select=organisation_id&user_id=eq.'+encodeURIComponent(userId),{},token);
- if(!Array.isArray(memberships)||!memberships.length)throw new CloudError('This account has no VisTa organisation membership.',403);
+ if((!Array.isArray(memberships)||!memberships.length)&&!(await claimInvitedAccount(userId)))throw new CloudError('This account has no VisTa organisation membership.',403);
 }
 function signedIn(token:string,maxAge=3600){
  const response=NextResponse.json({signedIn:true},{headers:{'Cache-Control':'no-store'}});
@@ -26,7 +27,7 @@ export async function POST(request:Request){try{requireSameOrigin(request);const
   return signedIn(token);
  }
  if(typeof body.email!=='string'||body.email.length>254||!/^\S+@\S+\.\S+$/.test(body.email))throw new CloudError('Enter a valid email address.');
- if(body.action==='request-code'){const redirect=new URL('/auth/callback',request.url);await provider('/auth/v1/otp?redirect_to='+encodeURIComponent(redirect.href),{method:'POST',body:JSON.stringify({email:body.email,create_user:false})});return NextResponse.json({message:'If this account is eligible, a sign-in email has been sent. Open its secure link, or enter its six-digit code if one is shown.'});}
+ if(body.action==='request-code'){const redirect=new URL('/auth/callback',request.url);await provider('/auth/v1/otp?redirect_to='+encodeURIComponent(redirect.href),{method:'POST',body:JSON.stringify({email:body.email,create_user:await canCreateInvitedAccount(body.email)})});return NextResponse.json({message:'If this account is eligible, a sign-in email has been sent. Open its secure link, or enter its six-digit code if one is shown.'});}
  if(body.action!=='verify'||typeof body.code!=='string'||!/^\d{6,10}$/.test(body.code))throw new CloudError('Enter the sign-in code.');
  const session=await provider('/auth/v1/verify',{method:'POST',body:JSON.stringify({email:body.email,token:body.code,type:'email'})});
  if(typeof session?.access_token!=='string'||session.access_token.length<100||session.access_token.length>4000||!session?.user?.email_confirmed_at)throw new CloudError('Sign-in could not be verified.',401);

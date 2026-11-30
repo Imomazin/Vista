@@ -32,7 +32,7 @@ const adminUrl = process.env.VISTA_TEST_DATABASE_URL || "";
 const skip = adminUrl ? false : "set VISTA_TEST_DATABASE_URL (scripts/validate-database.sh starts an isolated PostgreSQL)";
 /** Production order: the four already applied, then the four new migrations. */
 export const existingMigrations = ["foundation.sql", "jobs.sql", "ai-exposure.sql", "google-reports.sql"];
-export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql", "interventions.sql", "usage.sql", "rate-limits.sql"];
+export const newMigrations = ["index.sql", "spider.sql", "connections.sql", "receipts.sql", "connections-analytics.sql", "search-history.sql", "advisories.sql", "attempts.sql", "interventions.sql", "usage.sql", "rate-limits.sql", "customer-invitations.sql"];
 const sqlFile = (name: string) => readFile(new URL("../../database/" + name, import.meta.url), "utf8");
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -135,7 +135,7 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
   const reset = () => pool.query("delete from vista_spider_queue; delete from vista_spider_hosts; delete from vista_spider_schedules;");
   const hostsReady = () => pool.query("update vista_spider_hosts set last_fetch = now() - interval '1 hour'");
   try {
-    await t.test("all fifteen migrations apply in production order; every new table has row-level security", async () => {
+    await t.test("all sixteen migrations apply in production order; every new table has row-level security", async () => {
       const r = await pool.query("select c.relname, c.relrowsecurity from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname = any($1) order by 1", [["vista_index_pages", "vista_index_observations", "vista_index_watches", "vista_spider_queue", "vista_spider_hosts", "vista_spider_schedules", "vista_connections", "vista_action_receipts"]]);
       assert.equal(r.rows.length, 8);
       assert.ok(r.rows.every(x => x.relrowsecurity), "RLS enabled on " + r.rows.filter(x => !x.relrowsecurity).map(x => x.relname));
@@ -152,6 +152,29 @@ async function suite(t: TestContext, mode: "strict" | "supabase") {
       await pool.query("update public.vista_request_limits set expires_at=now()-interval '1 second' where key_hash=$1",[key]);
       assert.equal((await take()).rows[0].hits,1);
       await rejects(as(pool,service,"select * from public.vista_take_request_limit($1,600)",["raw-address"]),"22023","raw identifier");
+    });
+    await t.test("customer invitations create exactly one isolated organisation after email verification",async()=>{
+      const candidate=randomUUID(), email="founder@example.test";
+      await pool.query("insert into auth.users(id,email) values($1,$2)",[candidate,email]);
+      await as(pool,service,"insert into public.vista_customer_invitations(email,organisation_name,invited_by) values($1,'Founding test',$2)",[email,ids.ownerA]);
+      await rejects(as(pool,user(candidate),"select * from public.vista_customer_invitations"),"42501","invitation addresses are private");
+      await rejects(as(pool,anon,"select public.vista_claim_customer_invitation($1)",[candidate]),"42501","anon cannot claim");
+      await rejects(as(pool,user(candidate),"select public.vista_claim_customer_invitation($1)",[candidate]),"42501","browser cannot claim");
+      const claim=()=>as(pool,service,"select public.vista_claim_customer_invitation($1) as org",[candidate]).then(r=>r.rows[0].org);
+      assert.equal(await claim(),null,"unverified email cannot claim");
+      await pool.query("update auth.users set email_confirmed_at=now() where id=$1",[candidate]);
+      const claims=await Promise.all(Array.from({length:6},claim));assert.ok(claims[0]);assert.equal(new Set(claims).size,1,"concurrent sign-in creates one organisation");
+      const org=claims[0];assert.notEqual(org,ids.orgA);assert.notEqual(org,ids.orgB);
+      assert.equal((await as(pool,user(candidate),"select role from public.vista_memberships")).rows[0].role,"owner");
+      assert.equal((await as(pool,user(candidate),"select id from public.vista_organisations")).rows[0].id,org);
+      assert.equal((await as(pool,user(ids.ownerA),"select id from public.vista_organisations where id=$1",[org])).rows.length,0);
+      assert.equal((await as(pool,user(candidate),"select plan from public.vista_entitlements")).rows[0].plan,"founding");
+      await rejects(as(pool,user(candidate),"update public.vista_entitlements set plan='platinum'"),"42501","customer cannot upgrade plan");
+      await pool.query("delete from public.vista_customer_invitations where email=$1",[email]);
+      await pool.query("delete from public.vista_entitlements where organisation_id=$1",[org]);
+      await pool.query("delete from public.vista_memberships where organisation_id=$1",[org]);
+      await pool.query("delete from public.vista_organisations where id=$1",[org]);
+      await pool.query("delete from auth.users where id=$1",[candidate]);
     });
     await t.test("the read-only post-application check (database/verify-new-migrations.sql) reports every check as passed", async () => {
       const rows = (await pool.query(await sqlFile("verify-new-migrations.sql"))).rows as { check_name: string; ok: boolean }[];
