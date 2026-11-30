@@ -74,3 +74,29 @@ test('missing and malformed magic-link tokens are rejected',async()=>{
   assert.equal((await POST(request({action:'accept-link',accessToken:'a'.repeat(4100)}))).status,401);
  });
 });
+
+test('email code cannot establish a session for a verified user without organisation membership',async()=>{
+ await mockProvider(url=>{
+  if(url.pathname==='/auth/v1/verify')return {access_token:token,expires_in:3600,user:{id:'00000000-0000-0000-0000-000000000001',email_confirmed_at:'2026-10-25T10:00:00Z'}};
+  if(url.pathname==='/rest/v1/vista_memberships')return [];
+ },async()=>{
+  const response=await POST(request({action:'verify',email:'outsider@example.com',code:'123456'}));
+  assert.equal(response.status,403);
+  assert.equal(response.headers.get('set-cookie'),null);
+ });
+});
+test('email code for an invited owner establishes the same restricted session as a link',async()=>{
+ await mockProvider(url=>{
+  if(url.pathname==='/auth/v1/verify')return {access_token:token,expires_in:900,user:{id:'00000000-0000-0000-0000-000000000001',email_confirmed_at:'2026-10-25T10:00:00Z'}};
+  if(url.pathname==='/rest/v1/vista_memberships'){
+   assert.equal(url.searchParams.get('user_id'),'eq.00000000-0000-0000-0000-000000000001');
+   return [{organisation_id:id}];
+  }
+ },async()=>{
+  const response=await POST(request({action:'verify',email:'owner@example.com',code:'123456'}));
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('set-cookie')||'',/Max-Age=900/i);
+  assert.match(response.headers.get('set-cookie')||'',/HttpOnly/i);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+ });
+});
